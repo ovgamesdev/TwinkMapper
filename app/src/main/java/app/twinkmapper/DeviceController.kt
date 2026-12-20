@@ -428,7 +428,10 @@ class DeviceController(
             val p = port()
             try {
                 val e = net { TwinkClient(h, p).queryEffect(idx) }
-                if (effectIndex == idx && gen == epoch) effect = e
+                if (effectIndex == idx && gen == epoch) {
+                    effect = e
+                    globals = globals?.withFavorite(idx, e.favorite) // ответ ленты точнее нашего списка
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -443,7 +446,11 @@ class DeviceController(
         enqueue("fx:$key", packet)
     }
 
-    fun setFavorite(on: Boolean) = changeEffect("fav", GtProtocol.setFavorite(on)) { it.copy(favorite = on) }
+    fun setFavorite(on: Boolean) {
+        if (effect == null) return
+        changeEffect("fav", GtProtocol.setFavorite(on)) { it.copy(favorite = on) }
+        globals = globals?.withFavorite(effectIndex, on)
+    }
 
     /** Масштаб выбранного эффекта: с этого момента у него своё значение. */
     fun setScale(v: Int) = changeEffect("scale", GtProtocol.setScale(v)) { it.copy(scale = v.coerceIn(0, 255), ownScale = true) }

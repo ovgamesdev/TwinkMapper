@@ -43,6 +43,31 @@ class GlobalEffectParamsTest {
         assertEquals(EffectParams(true, 10, 20, true, true), GtProtocol.parseEffect(both, both.size))
     }
 
+    @Test fun favoritesMask() {
+        // эффекты 0, 2, 15, 21: байт 0 = 0b101, байт 1 = 0b10000000, байт 2 = 0b00100000
+        val r = gt(6, 2, 80, 120, 200, 0b101, 0b10000000, 0b00100000)
+        assertEquals(setOf(0, 2, 15, 21), GtProtocol.parseGlobalParams(r, r.size)!!.favorites)
+        // все 22
+        val all = gt(6, 2, 80, 120, 200, 0xFF, 0xFF, 0xFF)
+        assertEquals((0 until 22).toSet(), GtProtocol.parseGlobalParams(all, all.size)!!.favorites)
+        // ни одного
+        val none = gt(6, 2, 80, 120, 200, 0, 0, 0)
+        assertEquals(emptySet<Int>(), GtProtocol.parseGlobalParams(none, none.size)!!.favorites)
+        // версия 1 без маски и обрезанный ответ: список неизвестен
+        val v1 = gt(6, 1, 80, 120, 200)
+        assertNull(GtProtocol.parseGlobalParams(v1, v1.size)!!.favorites)
+        assertNull(GtProtocol.parseGlobalParams(r, r.size - 1)!!.favorites)
+    }
+
+    @Test fun withFavoriteKeepsUnknownListUnknown() {
+        val g = GlobalEffectParams(2, 50, 50, 150, favorites = setOf(1, 4))
+        assertEquals(setOf(1, 4, 9), g.withFavorite(9, true).favorites)
+        assertEquals(setOf(4), g.withFavorite(1, false).favorites)
+        assertEquals(g, g.withFavorite(4, true))
+        val unknown = GlobalEffectParams(1, 50, 50, 150)
+        assertEquals(unknown, unknown.withFavorite(3, true))
+    }
+
     @Test fun scaleDependsOnEffectGroup() {
         val g = GlobalEffectParams(1, scaleGradient = 30, scaleNoise = 90, speed = 140)
         assertEquals(30, g.scaleFor(0))

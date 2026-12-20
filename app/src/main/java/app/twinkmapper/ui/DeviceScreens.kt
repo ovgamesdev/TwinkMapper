@@ -15,12 +15,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -268,6 +271,17 @@ private fun RuleCard(d: DeviceController, index: Int, r: ScheduleRule) {
     }
 }
 
+/** Звёздочка «избранный эффект». */
+@Composable
+private fun FavoriteStar(modifier: Modifier = Modifier) {
+    Icon(
+        Icons.Default.Star,
+        contentDescription = "Избранный",
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = modifier.size(18.dp),
+    )
+}
+
 /** Масштаб и скорость эффекта в прошивке по умолчанию (struct Effects), для миниатюр и пока параметры не загружены. */
 private const val DEFAULT_SCALE = 50
 private const val DEFAULT_SPEED = 150
@@ -314,12 +328,27 @@ fun EffectsScreen(vm: MainViewModel) {
         }
 
         var open by remember { mutableStateOf(false) }
+        var onlyFav by rememberSaveable { mutableStateOf(false) }
+        // избранные: null — прошивка список не сообщает, тогда звёзд и фильтра нет
+        val favs = globals?.favorites
         Box {
             OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
                 Text(GtEffects.label(d.effectIndex))
+                if (favs != null && d.effectIndex in favs) FavoriteStar(Modifier.padding(start = 6.dp))
             }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                GtEffects.names.indices.forEach { i ->
+                if (favs != null) {
+                    DropdownMenuItem(
+                        text = { Text("Только избранные") },
+                        trailingIcon = { Switch(checked = onlyFav, onCheckedChange = null) },
+                        onClick = { onlyFav = !onlyFav },
+                    )
+                    HorizontalDivider()
+                }
+                val all = GtEffects.names.indices.toList()
+                val shown = if (onlyFav && favs != null) all.filter { it in favs } else all
+                if (shown.isEmpty()) DropdownMenuItem(text = { Text("Нет избранных") }, enabled = false, onClick = {})
+                shown.forEach { i ->
                     DropdownMenuItem(
                         text = { Text(GtEffects.label(i)) },
                         leadingIcon = {
@@ -330,6 +359,7 @@ fun EffectsScreen(vm: MainViewModel) {
                                 animate = false, cols = 6, rows = 6, contrast = if (noise) THUMB_NOISE_CONTRAST else 100,
                             )
                         },
+                        trailingIcon = { if (favs != null && i in favs) FavoriteStar() },
                         onClick = { open = false; d.selectEffect(i) },
                     )
                 }

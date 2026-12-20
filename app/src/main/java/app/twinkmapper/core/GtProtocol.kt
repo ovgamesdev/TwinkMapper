@@ -274,14 +274,23 @@ object GtProtocol {
         )
     }
 
-    /** Ответ на [globalParamsQuery]: версия, общий масштаб градиентов и шума, общая скорость. */
+    /**
+     * Ответ на [globalParamsQuery]: версия, общий масштаб градиентов и шума, общая скорость. Прошивка с версией 2
+     * добавляет 3 байта маски избранных эффектов (бит e, младшие первыми, — эффект e избранный).
+     */
     fun parseGlobalParams(reply: ByteArray, len: Int): GlobalEffectParams? {
         if (!isReply(reply, len, 6, 7)) return null
+        val favorites = if (len >= 10) {
+            (0 until GtEffects.COUNT).filterTo(HashSet()) { e -> (reply[7 + e / 8].toInt() shr (e % 8)) and 1 != 0 }
+        } else {
+            null
+        }
         return GlobalEffectParams(
             version = reply[3].toInt() and 0xFF,
             scaleGradient = reply[4].toInt() and 0xFF,
             scaleNoise = reply[5].toInt() and 0xFF,
             speed = reply[6].toInt() and 0xFF,
+            favorites = favorites,
         )
     }
 
@@ -340,8 +349,19 @@ data class EffectParams(
  * Общие масштаб и скорость эффектов ленты. Масштаб у градиентов и у шума считается по-разному,
  * поэтому у каждой группы он свой; скорость одна.
  */
-data class GlobalEffectParams(val version: Int, val scaleGradient: Int, val scaleNoise: Int, val speed: Int) {
+data class GlobalEffectParams(
+    val version: Int,
+    val scaleGradient: Int,
+    val scaleNoise: Int,
+    val speed: Int,
+    /** Номера избранных эффектов; null — прошивка список не сообщает (версия протокола 1). */
+    val favorites: Set<Int>? = null,
+) {
     fun scaleFor(effect: Int): Int = if (EffectCatalog.isNoise(effect)) scaleNoise else scaleGradient
+
+    /** Список избранных с отметкой эффекта [index]; без списка от прошивки остаётся прежним (null). */
+    fun withFavorite(index: Int, on: Boolean): GlobalEffectParams =
+        favorites?.let { copy(favorites = if (on) it + index else it - index) } ?: this
 
     /** Заводские общие значения (как в struct EffGlob прошивки). */
     fun factory(): GlobalEffectParams = copy(scaleGradient = DEFAULT_SCALE, scaleNoise = DEFAULT_SCALE, speed = DEFAULT_SPEED)
