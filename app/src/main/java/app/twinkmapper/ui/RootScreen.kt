@@ -33,10 +33,11 @@ private const val TAB_MAP = 2
 /**
  * Три вкладки, как в оригинальном приложении: настройки ленты, эффекты и калибровка (карта светодиодов).
  * Экран карты (с камерой скана) остаётся прежним и показывается на третьей вкладке.
+ * При запуске открывается вкладка «Лента».
  */
 @Composable
 fun RootScreen(vm: MainViewModel) {
-    var tab by rememberSaveable { mutableStateOf(TAB_MAP) }
+    var tab by rememberSaveable { mutableStateOf(TAB_CONFIG) }
     val snackbar = remember { SnackbarHostState() }
 
     // Сообщения на вкладке карты показывает сам экран карты (там свой Snackbar), на остальных вкладках — этот.
