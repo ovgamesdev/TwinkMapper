@@ -148,8 +148,11 @@ object GtProtocol {
     fun setOffTimerEnabled(on: Boolean) = pkt(2, 7, if (on) 1 else 0)
     fun setOffTimerMinutes(minutes: Int) = pkt(2, 8, minutes.coerceIn(1, 240))
 
-    /** Показать эффект [index] на ленте; в ответ лента присылает его избранное, масштаб и скорость. */
-    fun selectEffect(index: Int) = pkt(4, 0, index.coerceIn(0, GtEffects.COUNT - 1))
+    /**
+     * Показать эффект [index] на ленте; в ответ лента присылает его избранное, масштаб и скорость.
+     * [count] - сколько номеров знает лента: 22 встроенных, а с генератором ещё слоты (см. [GtEffects.TOTAL]).
+     */
+    fun selectEffect(index: Int, count: Int = GtEffects.COUNT) = pkt(4, 0, index.coerceIn(0, count - 1))
 
     /** Параметры выбранного (последним [selectEffect]) эффекта. */
     fun setFavorite(on: Boolean) = pkt(4, 1, if (on) 1 else 0)
@@ -176,6 +179,53 @@ object GtProtocol {
 
     /** Убрать «свои» значения у всех эффектов: все идут по общим (6, 4). */
     fun resetAllOwn() = pkt(6, 4)
+
+    // ---------- генератор эффектов (genproto.h, группа команд 7) ----------
+
+    /** Возможности: версия движка, число слотов, занятые слоты; прошивка без генератора не отвечает. */
+    fun genCapsQuery() = pkt(7, 0)
+
+    fun genReadSlot(slot: Int) = pkt(7, 1, slot)
+
+    /** Запись слота: номер, эффект ([GenEngine.EFFECT_SIZE] байт) и контрольная сумма crc8 по ним. */
+    fun genWriteSlot(slot: Int, e: GenEffect): ByteArray {
+        val body = byteArrayOf(slot.toByte()) + e.toBytes()
+        return pkt(7, 2, *IntArray(body.size) { body[it].toInt() and 0xFF }, GenEngine.crc8(body))
+    }
+
+    fun genDeleteSlot(slot: Int) = pkt(7, 3, slot)
+
+    /** Черновик: лента сразу показывает эффект, в EEPROM он не пишется. */
+    fun genDraft(e: GenEffect): ByteArray {
+        val body = e.toBytes()
+        return pkt(7, 4, *IntArray(body.size) { body[it].toInt() and 0xFF }, GenEngine.crc8(body))
+    }
+
+    fun parseGenCaps(reply: ByteArray, len: Int): GenCaps? {
+        if (!isReply(reply, len, 7, 7) || reply[3].toInt() != 0) return null
+        fun u(i: Int) = reply[i].toInt() and 0xFF
+        return GenCaps(version = u(4), slots = u(5), usedMask = u(6))
+    }
+
+    /** Ответ на [genReadSlot]; [GenSlotReply.effect] пуст, если слот свободен или данные не разобрались. */
+    fun parseGenSlot(reply: ByteArray, len: Int): GenSlotReply? {
+        if (!isReply(reply, len, 7, 6 + GenEngine.EFFECT_SIZE) || reply[3].toInt() != 1) return null
+        val used = reply[5].toInt() != 0
+        val e = if (used) GenEffect.fromBytes(reply.copyOfRange(6, 6 + GenEngine.EFFECT_SIZE)) else null
+        return GenSlotReply(reply[4].toInt() and 0xFF, used, e)
+    }
+
+    /** Ответ на запись ([sub] = 2) или удаление ([sub] = 3) слота: номер слота и принято ли. */
+    fun parseGenSlotAck(reply: ByteArray, len: Int, sub: Int): Pair<Int, Boolean>? {
+        if (!isReply(reply, len, 7, 6) || reply[3].toInt() != sub) return null
+        return (reply[4].toInt() and 0xFF) to (reply[5].toInt() != 0)
+    }
+
+    /** Ответ на [genDraft]: принят ли черновик. */
+    fun parseGenDraftAck(reply: ByteArray, len: Int): Boolean? {
+        if (!isReply(reply, len, 7, 5) || reply[3].toInt() != 4) return null
+        return reply[4].toInt() != 0
+    }
 
     // ---------- время и расписание вкл/выкл (parsing.ino, группа команд 5) ----------
 
@@ -257,7 +307,7 @@ object GtProtocol {
             periodMin = u(9),
             offTimer = u(10) != 0,
             offMinutes = u(11),
-            currentEffect = if (len >= 13 && u(12) < GtEffects.COUNT) u(12) else null,
+            currentEffect = if (len >= 13 && u(12) < GtEffects.TOTAL) u(12) else null,
         )
     }
 
@@ -327,6 +377,12 @@ data class Identity(val lastOctet: Int, val chipId: Long?, val caps: Int?) {
     val disableFirst: Boolean? get() = caps?.let { (it and GtProtocol.CAP_DISABLE_FIRST) != 0 }
 }
 
+/** Возможности генератора на ленте: [usedMask] - бит s установлен, если слот s занят. */
+data class GenCaps(val version: Int, val slots: Int, val usedMask: Int)
+
+/** Ответ на чтение слота генератора. */
+data class GenSlotReply(val slot: Int, val used: Boolean, val effect: GenEffect?)
+
 /**
  * Параметры одного эффекта: действующие масштаб и скорость. [ownScale] и [ownSpeed]: значение у эффекта своё,
  * иначе оно общее (см. [GlobalEffectParams]). Старая прошивка общих значений не знает, флаги у неё всегда false.
@@ -376,7 +432,16 @@ data class GlobalEffectParams(
 object GtEffects {
     private val palettes = listOf("Party", "Rainbow", "Stripe", "Sunset", "Pepsi", "Warm", "Cold", "Hot", "Pink", "Cyber", "RedWhite")
     val names: List<String> = palettes.map { "${it}_grad" } + palettes.map { "${it}_noise" }
+    /** Встроенных эффектов; дальше идут слоты генератора. */
     val COUNT: Int get() = names.size
+
+    /** Слотов пользовательских эффектов (GEN_SLOTS в прошивке). */
+    const val SLOTS = 6
+
+    /** Все номера эффектов: встроенные 0..21 и слоты генератора 22..27. */
+    val TOTAL: Int get() = COUNT + SLOTS
+
+    fun slotIndex(slot: Int): Int = COUNT + slot
 
     fun label(index: Int): String = "$index. ${names[index.coerceIn(0, names.lastIndex)]}"
 }

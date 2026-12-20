@@ -61,7 +61,7 @@ class TwinkClient(private val host: String, private val port: Int = GtProtocol.D
 
     /** Показывает эффект [index] на ленте и возвращает его параметры. */
     fun queryEffect(index: Int, attempts: Int = 3, timeoutMs: Int = 700): EffectParams =
-        request(GtProtocol.selectEffect(index), attempts, timeoutMs, GtProtocol::parseEffect)
+        request(GtProtocol.selectEffect(index, GtEffects.TOTAL), attempts, timeoutMs, GtProtocol::parseEffect)
             ?: throw NoReplyException(host, port)
 
     /**
@@ -74,6 +74,28 @@ class TwinkClient(private val host: String, private val port: Int = GtProtocol.D
     /** Общие масштаб и скорость эффектов; null — прошивка без них (или лента не ответила). */
     fun queryGlobalParams(attempts: Int = 2, timeoutMs: Int = 600): GlobalEffectParams? =
         request(GtProtocol.globalParamsQuery(), attempts, timeoutMs, GtProtocol::parseGlobalParams)
+
+    /** Возможности генератора эффектов; null - прошивка без генератора (или лента не ответила). */
+    fun queryGenCaps(attempts: Int = 2, timeoutMs: Int = 600): GenCaps? =
+        request(GtProtocol.genCapsQuery(), attempts, timeoutMs, GtProtocol::parseGenCaps)
+
+    /** Слот генератора по номеру. */
+    fun queryGenSlot(slot: Int, attempts: Int = 3, timeoutMs: Int = 700): GenSlotReply =
+        request(GtProtocol.genReadSlot(slot), attempts, timeoutMs) { b, n ->
+            GtProtocol.parseGenSlot(b, n)?.takeIf { it.slot == slot }
+        } ?: throw NoReplyException(host, port)
+
+    /** Записывает слот; true, если лента приняла эффект (контрольная сумма и поля сошлись). Повторная запись безвредна. */
+    fun writeGenSlot(slot: Int, e: GenEffect, attempts: Int = 3, timeoutMs: Int = 700): Boolean =
+        request(GtProtocol.genWriteSlot(slot, e), attempts, timeoutMs) { b, n ->
+            GtProtocol.parseGenSlotAck(b, n, 2)?.takeIf { it.first == slot }?.second
+        } ?: throw NoReplyException(host, port)
+
+    /** Удаляет слот; true, если лента приняла команду. */
+    fun deleteGenSlot(slot: Int, attempts: Int = 3, timeoutMs: Int = 700): Boolean =
+        request(GtProtocol.genDeleteSlot(slot), attempts, timeoutMs) { b, n ->
+            GtProtocol.parseGenSlotAck(b, n, 3)?.takeIf { it.first == slot }?.second
+        } ?: throw NoReplyException(host, port)
 
     /** Состояние расписания; null — прошивка без расписания (или лента не ответила). */
     fun queryScheduleStatus(attempts: Int = 2, timeoutMs: Int = 600): ScheduleStatus? =

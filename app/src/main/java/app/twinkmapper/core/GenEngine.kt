@@ -110,6 +110,16 @@ object GenEngine {
          79,  82,  85,  88,  90,  93,  97, 100, 103, 106, 109, 112, 115, 118, 121, 124
     )
 
+    /** CRC-8 (Dallas/Maxim) как genCrc8 в прошивке; проверочное значение для "123456789" - 0xA1. */
+    fun crc8(data: ByteArray, from: Int = 0, len: Int = data.size - from): Int {
+        var crc = 0
+        for (k in from until from + len) {
+            crc = crc xor (data[k].toInt() and 0xFF)
+            repeat(8) { crc = if (crc and 1 != 0) (crc shr 1) xor 0x8C else crc shr 1 }
+        }
+        return crc
+    }
+
     private fun sin8(a: Int) = SIN[a and 0xFF]
     private fun scale8(v: Int, s: Int) = (v * (1 + s)) shr 8
     private fun hash8(v: Int) = (v * -1640531535) ushr 24   // v * 2654435761 по модулю 2^32

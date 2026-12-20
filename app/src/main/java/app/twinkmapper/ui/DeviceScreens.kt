@@ -291,6 +291,10 @@ private const val THUMB_NOISE_SCALE = 80
 private const val THUMB_NOISE_CONTRAST = 300
 
 /** Вкладка «Эффекты»: выбор эффекта, предпросмотр, избранное, масштаб и скорость. */
+/** Подпись эффекта: встроенные по имени, слоты генератора по имени, записанному на ленте. */
+private fun effectLabel(d: DeviceController, index: Int): String =
+    if (index < GtEffects.COUNT) GtEffects.label(index) else "$index. ${d.userFx?.effectAt(index)?.name ?: "—"}"
+
 @Composable
 fun EffectsScreen(vm: MainViewModel) {
     val d = vm.device
@@ -333,7 +337,7 @@ fun EffectsScreen(vm: MainViewModel) {
         val favs = globals?.favorites
         Box {
             OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
-                Text(GtEffects.label(d.effectIndex))
+                Text(effectLabel(d, d.effectIndex))
                 if (favs != null && d.effectIndex in favs) FavoriteStar(Modifier.padding(start = 6.dp))
             }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -347,7 +351,11 @@ fun EffectsScreen(vm: MainViewModel) {
                 }
                 val all = GtEffects.names.indices.toList()
                 val shown = if (onlyFav && favs != null) all.filter { it in favs } else all
-                if (shown.isEmpty()) DropdownMenuItem(text = { Text("Нет избранных") }, enabled = false, onClick = {})
+                // пользовательские эффекты из слотов ленты идут после встроенных; в «только избранные» попадают отмеченные
+                val user = d.userFx?.slots.orEmpty().mapIndexedNotNull { slot, ge ->
+                    if (ge != null && (!onlyFav || ge.fav)) GtEffects.slotIndex(slot) to ge else null
+                }
+                if (shown.isEmpty() && user.isEmpty()) DropdownMenuItem(text = { Text("Нет избранных") }, enabled = false, onClick = {})
                 shown.forEach { i ->
                     DropdownMenuItem(
                         text = { Text(GtEffects.label(i)) },
@@ -363,12 +371,33 @@ fun EffectsScreen(vm: MainViewModel) {
                         onClick = { open = false; d.selectEffect(i) },
                     )
                 }
+                user.forEach { (i, ge) ->
+                    DropdownMenuItem(
+                        text = { Text(effectLabel(d, i)) },
+                        leadingIcon = {
+                            EffectPreview(
+                                i, ge.scale, DEFAULT_SPEED, Modifier.size(40.dp),
+                                animate = false, cols = 6, rows = 6, renderer = remember(ge) { GenRenderer(ge) },
+                            )
+                        },
+                        trailingIcon = { if (ge.fav) FavoriteStar() },
+                        onClick = { open = false; d.selectEffect(i) },
+                    )
+                }
             }
         }
 
         val e = d.effect
         // предпросмотр обновляется вместе с ползунками; пока параметры не пришли, берём значения по умолчанию
-        EffectPreview(d.effectIndex, e?.scale ?: DEFAULT_SCALE, e?.speed ?: DEFAULT_SPEED, Modifier.fillMaxWidth().height(180.dp))
+        val genFx = d.userFx?.effectAt(d.effectIndex)
+        if (genFx != null) {
+            EffectPreview(
+                d.effectIndex, e?.scale ?: genFx.scale, e?.speed ?: genFx.speed, Modifier.fillMaxWidth().height(180.dp),
+                renderer = remember(genFx) { GenRenderer(genFx) },
+            )
+        } else {
+            EffectPreview(d.effectIndex, e?.scale ?: DEFAULT_SCALE, e?.speed ?: DEFAULT_SPEED, Modifier.fillMaxWidth().height(180.dp))
+        }
         Text(
             "Примерный вид: раскладка точек условная, цвета считаются так же, как в прошивке.",
             style = MaterialTheme.typography.bodySmall,
@@ -378,7 +407,8 @@ fun EffectsScreen(vm: MainViewModel) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
         } else {
             SwitchRow("Избранный (участвует в автосмене)", e.favorite, d::setFavorite)
-            val g = d.globals
+            // у слота генератора значения всегда свои, общих и «сбросить» для него нет
+            val g = if (genFx == null) d.globals else null
             SliderRow(
                 "Масштаб", e.scale, 0, 255, d::setScale,
                 tag = if (g != null) (if (e.ownScale) "свой" else "общий") else null,

@@ -8,6 +8,8 @@ import androidx.compose.runtime.setValue
 import app.twinkmapper.core.DeviceConfig
 import app.twinkmapper.core.Discovery
 import app.twinkmapper.core.EffectParams
+import app.twinkmapper.core.GenEffect
+import app.twinkmapper.core.GenEngine
 import app.twinkmapper.core.GlobalEffectParams
 import app.twinkmapper.core.Found
 import app.twinkmapper.core.GtEffects
@@ -25,6 +27,15 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.TimeZone
+
+/** Пользовательские эффекты на ленте: [slots] по номеру слота, null - слот свободен. */
+data class GenInfo(val version: Int, val slots: List<GenEffect?>) {
+    /** Сколько номеров эффектов знает лента: встроенные и все слоты. */
+    val effectCount: Int get() = GtEffects.COUNT + slots.size
+
+    /** Эффект по общему номеру (22 и дальше - слоты); null для встроенных и свободных слотов. */
+    fun effectAt(index: Int): GenEffect? = slots.getOrNull(index - GtEffects.COUNT)
+}
 
 /** Часы ленты и правила расписания вкл/выкл. */
 data class ScheduleInfo(val status: ScheduleStatus, val rules: List<ScheduleRule>)
@@ -66,6 +77,10 @@ class DeviceController(
 
     /** Общие масштаб и скорость эффектов; null — прошивка без них или ещё не загружены. */
     var globals by mutableStateOf<GlobalEffectParams?>(null)
+        private set
+
+    /** Пользовательские эффекты из слотов ленты; null - прошивка без генератора (или другой версии движка) либо слоты ещё не загружены. */
+    var userFx by mutableStateOf<GenInfo?>(null)
         private set
 
     /** null — прошивка без расписания или оно ещё не загружено. */
@@ -116,6 +131,7 @@ class DeviceController(
         config = null
         effect = null
         globals = null
+        userFx = null
         schedule = null
         loading = false
     }
@@ -137,6 +153,7 @@ class DeviceController(
                 c.currentEffect?.let { effectIndex = it }
                 onLedCount(c.ledCount) // число светодиодов всегда берём с ленты, вручную его вводить не нужно
                 loadSchedule()
+                loadUserEffects()
                 loadIdentity()
             } catch (e: CancellationException) {
                 throw e
@@ -144,6 +161,7 @@ class DeviceController(
                 if (gen != epoch) return@launch
                 config = null
                 effect = null
+                userFx = null
                 schedule = null
                 if (searchOnFail) search() else onMessage(describe(e))
             } finally {
@@ -324,6 +342,33 @@ class DeviceController(
         }
     }
 
+    /**
+     * Читает пользовательские эффекты из слотов ленты. Прошивка без генератора (или с другой версией движка,
+     * предпросмотр которой не совпал бы с лентой) на запрос не отвечает: тогда эффекты просто скрыты.
+     */
+    private fun loadUserEffects() {
+        val gen = epoch
+        scope.launch {
+            val h = host()
+            val p = port()
+            try {
+                val caps = net { TwinkClient(h, p).queryGenCaps() }
+                if (caps == null || caps.version != GenEngine.VERSION) {
+                    if (gen == epoch) userFx = null
+                    return@launch
+                }
+                val slots = (0 until caps.slots.coerceAtMost(GtEffects.SLOTS)).map { i ->
+                    if ((caps.usedMask shr i) and 1 != 0) net { TwinkClient(h, p).queryGenSlot(i) }.effect else null
+                }
+                if (gen == epoch) userFx = GenInfo(caps.version, slots)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onMessage(describe(e))
+            }
+        }
+    }
+
     /** Ставит часы ленты по времени телефона (когда у ленты нет интернета для NTP). */
     fun syncTime() {
         val info = schedule ?: return
@@ -418,7 +463,8 @@ class DeviceController(
     }
 
     fun selectEffect(index: Int) {
-        val idx = index.coerceIn(0, GtEffects.COUNT - 1)
+        val count = userFx?.effectCount ?: GtEffects.COUNT   // номера слотов шлём только прошивке с генератором
+        val idx = index.coerceIn(0, count - 1)
         effectIndex = idx
         effect = null
         synchronized(pending) { pending.keys.removeAll { it.startsWith("fx:") } }
