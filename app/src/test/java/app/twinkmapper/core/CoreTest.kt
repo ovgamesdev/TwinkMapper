@@ -13,7 +13,7 @@ import java.net.InetAddress
 import kotlin.math.abs
 
 /** Эмулятор прошивки: разбор пакетов как в parsing.ino, включая «антидребезг» 50 мс. */
-class FakeTwink(var ledAm: Int = 50, private val ledMax: Int = 500) : Thread() {
+class FakeTwink(var ledAm: Int = 50, private val ledMax: Int = 500, private val fast: Boolean = false) : Thread() {
     val socket = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
     val xy = Array(ledMax) { intArrayOf(0, 0) }
     @Volatile var calibrating = false
@@ -23,19 +23,31 @@ class FakeTwink(var ledAm: Int = 50, private val ledMax: Int = 500) : Thread() {
     @Volatile var mmW = -1
     @Volatile var mmH = -1
     @Volatile var scanStarts = ArrayList<IntArray>()
+
+    // быстрый протокол (xyupload.ino): буфер, битовая маска полученных точек
+    private val stage = Array(ledMax) { intArrayOf(0, 0) }
+    private val got = BooleanArray(ledMax)
+    private var staging = false
+    /** Первые пачки с этими номерами первой точки «теряются» (по разу). */
+    val dropChunkOnce: MutableSet<Int> = java.util.Collections.synchronizedSet(HashSet<Int>())
+    @Volatile var chunksSeen = 0
+    @Volatile var xyCommits = 0
     val port get() = socket.localPort
 
     init { isDaemon = true }
 
     override fun run() {
-        val buf = ByteArray(30) // MAX_UDP_PACKET
+        val buf = ByteArray(128) // MAX_UDP_PACKET
         var tmr = 0L
         while (!socket.isClosed) {
             val p = DatagramPacket(buf, buf.size)
             try { socket.receive(p) } catch (e: IOException) { break }
             val now = System.currentTimeMillis()
-            if (now - tmr < 50) { dropped++; continue }
-            tmr = now
+            val bulk = fast && p.length >= 4 && buf[2].toInt() == 3 && (buf[3].toInt() == 5 || buf[3].toInt() == 6)
+            if (!bulk) {
+                if (now - tmr < 50) { dropped++; continue }
+                tmr = now
+            }
             handle(buf, p)
         }
     }
@@ -60,9 +72,12 @@ class FakeTwink(var ledAm: Int = 50, private val ledMax: Int = 500) : Thread() {
                 }
                 3 -> scanStarts.add(intArrayOf(u(b, 4), u(b, 5), u(b, 6)))
                 4 -> {
-                    val r = byteArrayOf('G'.code.toByte(), 'T'.code.toByte(), 3, 4, 1)
+                    val r = if (fast) byteArrayOf('G'.code.toByte(), 'T'.code.toByte(), 3, 4, 1, 1)
+                    else byteArrayOf('G'.code.toByte(), 'T'.code.toByte(), 3, 4, 1)
                     socket.send(DatagramPacket(r, r.size, p.address, p.port))
                 }
+                5 -> if (fast) onChunk(b, p.length)
+                6 -> if (fast) onCommit(b, p)
                 2 -> {
                     calibrating = false
                     finished++
@@ -71,6 +86,51 @@ class FakeTwink(var ledAm: Int = 50, private val ledMax: Int = 500) : Thread() {
                 }
             }
         }
+    }
+
+    private fun onChunk(b: ByteArray, n: Int) {
+        val idx = (u(b, 4) shl 8) or u(b, 5)
+        val cnt = u(b, 6)
+        if (cnt == 0 || n < 7 + 2 * cnt || idx + cnt > ledMax) return
+        chunksSeen++
+        if (dropChunkOnce.remove(idx)) return
+        if (!staging) { staging = true; java.util.Arrays.fill(got, false) }
+        for (i in 0 until cnt) {
+            stage[idx + i][0] = u(b, 7 + 2 * i)
+            stage[idx + i][1] = u(b, 8 + 2 * i)
+            got[idx + i] = true
+        }
+    }
+
+    private fun onCommit(b: ByteArray, p: DatagramPacket) {
+        val cnt = (u(b, 4) shl 8) or u(b, 5)
+        val crc = (u(b, 6) shl 8) or u(b, 7)
+        var status = GtProtocol.XY_OK
+        var mask = 0
+        if (!staging || cnt < 1 || cnt > ledMax) {
+            status = GtProtocol.XY_BAD
+            mask = 0xFFFF
+        } else {
+            for (i in 0 until cnt) if (!got[i]) mask = mask or (1 shl (i / GtProtocol.XY_CHUNK))
+            if (mask != 0) {
+                status = GtProtocol.XY_MISSING
+            } else {
+                val data = ByteArray(cnt * 2) { stage[it / 2][it % 2].toByte() }
+                if (GtProtocol.xyCrc16(data) != crc) {
+                    status = GtProtocol.XY_BADCRC
+                    mask = 0xFFFF
+                    java.util.Arrays.fill(got, false)
+                }
+            }
+        }
+        if (status == GtProtocol.XY_OK) {
+            for (i in 0 until cnt) { xy[i][0] = stage[i][0]; xy[i][1] = stage[i][1] }
+            ledAm = cnt
+            staging = false
+            xyCommits++
+        }
+        val r = byteArrayOf('G'.code.toByte(), 'T'.code.toByte(), 3, 6, status.toByte(), (mask shr 8).toByte(), mask.toByte())
+        socket.send(DatagramPacket(r, r.size, p.address, p.port))
     }
 
     fun close() = socket.close()

@@ -662,10 +662,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 persist(changed = false)
                 message = "Готово: координаты $n светодиодов записаны в ленту «${a.name}»"
             } catch (e: CancellationException) {
-                message = "Отправка прервана. Лента осталась в режиме калибровки — отправьте заново или перезапустите питание"
+                message = if (client.usedFastPath) {
+                    "Отправка прервана. Координаты в ленте не изменились"
+                } else {
+                    "Отправка прервана. Лента осталась в режиме калибровки — отправьте заново или перезапустите питание"
+                }
                 throw e
             } catch (e: Exception) {
-                message = describe(e, a.host, a.port) + ". Если лента погасла — отправьте заново или перезапустите питание"
+                message = describe(e, a.host, a.port) +
+                    if (client.usedFastPath) ". Координаты в ленте не изменились" else ". Если лента погасла — отправьте заново или перезапустите питание"
             } finally {
                 sending = false
             }

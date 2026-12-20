@@ -383,7 +383,7 @@ private fun SettingsDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Общие для всех лент", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedTextField(interval, { interval = it.filter(Char::isDigit) }, label = { Text("Пауза между пакетами, мс (60–1000)") }, singleLine = true, keyboardOptions = number, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(interval, { interval = it.filter(Char::isDigit) }, label = { Text("Пауза между пакетами, мс (60–1000), только для старой прошивки") }, singleLine = true, keyboardOptions = number, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(scanSlot, { scanSlot = it.filter(Char::isDigit) }, label = { Text("Слот скана, мс (40–250)") }, singleLine = true, keyboardOptions = number, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(scanBri, { scanBri = it.filter(Char::isDigit) }, label = { Text("Яркость при скане (1–255)") }, singleLine = true, keyboardOptions = number, modifier = Modifier.fillMaxWidth())
                 Row(verticalAlignment = Alignment.CenterVertically) {

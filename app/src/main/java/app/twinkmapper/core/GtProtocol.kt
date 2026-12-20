@@ -59,6 +59,79 @@ object GtProtocol {
         return reply[4].toInt() and 0xFF
     }
 
+    // ---------- быстрая запись координат пачками (xyproto.h, xyupload.ino) ----------
+
+    /** Версия протокола пачек, с которой работает приложение (XY_VERSION в xyproto.h). */
+    const val XY_VERSION = 1
+
+    /** Точек в одной пачке (XY_CHUNK в xyproto.h): от этого числа зависит маска пачек в ответе. */
+    const val XY_CHUNK = 48
+
+    /** Сколько координат помещается в буфер прошивки (XY_CAP). */
+    const val XY_MAX = 500
+
+    const val XY_OK = 0
+    const val XY_MISSING = 1
+    const val XY_BADCRC = 2
+    const val XY_BAD = 3
+
+    /** Координаты по два байта на светодиод: x, y. */
+    fun xyBytes(points: List<DevPt>): ByteArray {
+        val out = ByteArray(points.size * 2)
+        points.forEachIndexed { i, p -> out[2 * i] = p.x.toByte(); out[2 * i + 1] = p.y.toByte() }
+        return out
+    }
+
+    /** CRC-16/CCITT-FALSE (полином 0x1021, начало 0xFFFF); для «123456789» это 0x29B1. */
+    fun xyCrc16(data: ByteArray): Int {
+        var crc = 0xFFFF
+        for (b in data) {
+            crc = crc xor ((b.toInt() and 0xFF) shl 8)
+            repeat(8) {
+                crc = if ((crc and 0x8000) != 0) ((crc shl 1) xor 0x1021) and 0xFFFF else (crc shl 1) and 0xFFFF
+            }
+        }
+        return crc
+    }
+
+    /** Пачка: точки [first] ... (до [XY_CHUNK] штук) из [points]. */
+    fun xyChunk(first: Int, points: List<DevPt>): ByteArray {
+        val cnt = minOf(XY_CHUNK, points.size - first)
+        require(first >= 0 && cnt >= 1) { "Нет точек для пачки с номера $first" }
+        val out = ByteArray(7 + 2 * cnt)
+        out[0] = 'G'.code.toByte()
+        out[1] = 'T'.code.toByte()
+        out[2] = 3
+        out[3] = 5
+        out[4] = (first shr 8).toByte()
+        out[5] = first.toByte()
+        out[6] = cnt.toByte()
+        for (i in 0 until cnt) {
+            out[7 + 2 * i] = points[first + i].x.toByte()
+            out[8 + 2 * i] = points[first + i].y.toByte()
+        }
+        return out
+    }
+
+    /** Записать [count] светодиодов; [crc] — [xyCrc16] от [xyBytes]. */
+    fun xyCommit(count: Int, crc: Int) = pkt(3, 6, (count shr 8) and 0xFF, count and 0xFF, (crc shr 8) and 0xFF, crc and 0xFF)
+
+    /**
+     * Версия протокола пачек из ответа на [scanVersionQuery]: 0 — прошивка отвечает, но пачек не знает.
+     * null — это не тот ответ.
+     */
+    fun parseXyVersion(reply: ByteArray, len: Int): Int? {
+        if (!isReply(reply, len, 3, 5) || reply[3].toInt() != 4) return null
+        return if (len >= 6) reply[5].toInt() and 0xFF else 0
+    }
+
+    /** Ответ на [xyCommit]: статус ([XY_OK] ...) и маска пачек, которые нужно прислать заново (бит k — пачка k). */
+    fun parseXyCommit(reply: ByteArray, len: Int): XyReply? {
+        if (!isReply(reply, len, 3, 7) || reply[3].toInt() != 6) return null
+        fun u(i: Int) = reply[i].toInt() and 0xFF
+        return XyReply(status = u(4), mask = (u(5) shl 8) or u(6))
+    }
+
     // ---------- поиск, настройки и эффекты (как в оригинальном приложении на Processing) ----------
 
     /** Поиск лент: широковещательный запрос, каждая лента отвечает пакетом (0, последний октет IP). */
@@ -184,6 +257,9 @@ object GtProtocol {
         return (reply[3].toInt() and 0xFF) * 100 + (reply[4].toInt() and 0xFF)
     }
 }
+
+/** Ответ ленты на запись координат пачками. */
+data class XyReply(val status: Int, val mask: Int)
 
 /** Настройки ленты (ответ на запрос настроек). */
 data class DeviceConfig(

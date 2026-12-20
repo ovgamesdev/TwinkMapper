@@ -95,17 +95,104 @@ class TwinkClient(private val host: String, private val port: Int = GtProtocol.D
         DatagramSocket().use { s -> send(s, addr, GtProtocol.scanStart(slotMs, bits, bri)) }
     }
 
+    /** true, если последняя [upload] шла быстрым способом (пачками), false — по одному светодиоду. */
+    @Volatile var usedFastPath: Boolean = false
+        private set
+
+    /** Версия протокола пачек в прошивке: 0 — её нет; null — лента не ответила (очень старая прошивка). */
+    fun queryXyVersion(attempts: Int = 2, timeoutMs: Int = 600): Int? =
+        request(GtProtocol.scanVersionQuery(), attempts, timeoutMs, GtProtocol::parseXyVersion)
+
     /**
-     * Записывает координаты в ленту (то же, что делает штатная калибровка).
-     * Если на ленте другое число светодиодов, оно меняется на points.size.
-     * При ошибке или отмене коммит не выполняется: координаты в EEPROM остаются прежними,
-     * а лента остаётся в режиме калибровки до перезагрузки питания или повторной отправки.
+     * Записывает координаты в ленту. Если на ленте другое число светодиодов, оно меняется на points.size.
+     *
+     * Новая прошивка принимает координаты пачками и проверяет их контрольной суммой (доли секунды).
+     * Старая — по одному пакету на светодиод, как штатная калибровка (с паузой [intervalMs], около 30 секунд
+     * на 300 светодиодов); [intervalMs] нужен только для неё.
+     * При ошибке или отмене координаты в EEPROM ленты остаются прежними. Быстрый способ ленту больше
+     * ни в чём не трогает, а после медленного лента остаётся в режиме калибровки до перезагрузки
+     * питания или повторной отправки.
      */
     fun upload(
         points: List<DevPt>,
         intervalMs: Long = 100,
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
+    ) {
+        usedFastPath = false
+        val v = queryXyVersion()
+        if (v != null && v >= GtProtocol.XY_VERSION && points.size in 1..GtProtocol.XY_MAX) {
+            usedFastPath = true
+            uploadFast(points, onProgress, isCancelled)
+        } else {
+            // запрос версии тоже считается принятым пакетом: следующий раньше чем через 50 мс прошивка отбросит
+            Thread.sleep(intervalMs)
+            uploadLegacy(points, intervalMs, onProgress, isCancelled)
+        }
+    }
+
+    /** Пачки по [GtProtocol.XY_CHUNK] точек, затем подтверждение с CRC; потерянные пачки досылаются. */
+    private fun uploadFast(
+        points: List<DevPt>,
+        onProgress: (done: Int, total: Int) -> Unit,
+        isCancelled: () -> Boolean,
+    ) {
+        val n = points.size
+        val chunks = (n + GtProtocol.XY_CHUNK - 1) / GtProtocol.XY_CHUNK
+        val all = (1 shl chunks) - 1
+        val crc = GtProtocol.xyCrc16(GtProtocol.xyBytes(points))
+        val addr = InetAddress.getByName(host)
+        var pending = all
+        var answered = false
+        DatagramSocket().use { s ->
+            val buf = ByteArray(64)
+            repeat(XY_ROUNDS) {
+                for (c in 0 until chunks) {
+                    if ((pending and (1 shl c)) == 0) continue
+                    if (isCancelled()) throw CancellationException("Отправка отменена")
+                    send(s, addr, GtProtocol.xyChunk(c * GtProtocol.XY_CHUNK, points))
+                    onProgress(minOf(n, (c + 1) * GtProtocol.XY_CHUNK), n)
+                    Thread.sleep(XY_GAP_MS)
+                }
+                if (isCancelled()) throw CancellationException("Отправка отменена")
+                send(s, addr, GtProtocol.xyCommit(n, crc))
+                val r = readXyReply(s, buf, XY_REPLY_MS)
+                if (r == null) {
+                    pending = 0 // ответа нет: возможно, потерялся он сам, поэтому повторяем только подтверждение
+                } else {
+                    answered = true
+                    if (r.status == GtProtocol.XY_OK) return
+                    pending = if (r.status == GtProtocol.XY_MISSING) r.mask and all else all
+                    if (pending == 0) pending = all
+                }
+            }
+        }
+        if (!answered) throw NoReplyException(host, port)
+        throw IOException("Лента не приняла координаты целиком: пакеты теряются. Проверьте Wi-Fi и отправьте заново")
+    }
+
+    private fun readXyReply(s: DatagramSocket, buf: ByteArray, timeoutMs: Int): XyReply? {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (true) {
+            val left = (end - System.currentTimeMillis()).toInt()
+            if (left <= 0) return null
+            s.soTimeout = left
+            val p = DatagramPacket(buf, buf.size)
+            try {
+                s.receive(p)
+            } catch (e: SocketTimeoutException) {
+                return null
+            }
+            GtProtocol.parseXyCommit(buf, p.length)?.let { return it }
+        }
+    }
+
+    /** Медленный способ для старой прошивки: штатная калибровка, по одному светодиоду за пакет. */
+    private fun uploadLegacy(
+        points: List<DevPt>,
+        intervalMs: Long,
+        onProgress: (done: Int, total: Int) -> Unit,
+        isCancelled: () -> Boolean,
     ) {
         val n = points.size
         require(n in 1..GtProtocol.MAX_LEDS) { "Число светодиодов должно быть от 1 до ${GtProtocol.MAX_LEDS}" }
@@ -134,5 +221,14 @@ class TwinkClient(private val host: String, private val port: Int = GtProtocol.D
 
     private fun send(s: DatagramSocket, addr: InetAddress, b: ByteArray) {
         s.send(DatagramPacket(b, b.size, addr, port))
+    }
+
+    private companion object {
+        /** Сколько раз повторяем пачки и подтверждение, прежде чем сдаться. */
+        const val XY_ROUNDS = 6
+        /** Подтверждение пишет EEPROM (десятки мс), поэтому ответа ждём дольше обычного. */
+        const val XY_REPLY_MS = 1500
+        /** Пауза между пачками, чтобы не забить очередь приёма ленты. */
+        const val XY_GAP_MS = 3L
     }
 }
