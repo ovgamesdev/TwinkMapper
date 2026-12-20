@@ -1,15 +1,19 @@
 package app.twinkmapper.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -40,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,6 +78,8 @@ fun MainScreen(vm: MainViewModel) {
         }
     }
 
+    BackHandler(enabled = vm.editorFullscreen && !vm.scanScreenOpen) { vm.editorFullscreen = false }
+
     val n = vm.ledCount
     val path = remember(vm.anchors, n) { LedMapper.interpolate(vm.anchors, n) }
 
@@ -83,19 +90,21 @@ fun MainScreen(vm: MainViewModel) {
     } else {
         Scaffold(
             topBar = {
-                TopAppBar(
-                    title = { Text(vm.active?.name?.let { "Карта: $it" } ?: "Карта светодиодов") },
-                    actions = {
-                        TextButton(onClick = startScan, enabled = !vm.scanChecking && !vm.processing && !vm.sending) { Text("Скан") }
-                        TextButton(onClick = { if (vm.anchors.isEmpty()) openPicker() else confirmOpen = true }) { Text("Фото") }
-                        IconButton(onClick = { showSettings = true }) { Icon(Icons.Default.Settings, contentDescription = "Настройки") }
-                    },
-                )
+                if (!vm.editorFullscreen) {
+                    TopAppBar(
+                        title = { Text(vm.active?.name?.let { "Карта: $it" } ?: "Карта светодиодов") },
+                        actions = {
+                            TextButton(onClick = startScan, enabled = !vm.scanChecking && !vm.processing && !vm.sending) { Text("Скан") }
+                            TextButton(onClick = { if (vm.anchors.isEmpty()) openPicker() else confirmOpen = true }) { Text("Фото") }
+                            IconButton(onClick = { showSettings = true }) { Icon(Icons.Default.Settings, contentDescription = "Настройки") }
+                        },
+                    )
+                }
             },
             snackbarHost = { SnackbarHost(snackbar) },
         ) { padding ->
             Column(Modifier.padding(padding).fillMaxSize()) {
-                StripBar(vm, Modifier.padding(horizontal = 12.dp))
+                if (!vm.editorFullscreen) StripBar(vm, Modifier.padding(horizontal = 12.dp))
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     if (vm.image == null) {
                         Column(
@@ -120,7 +129,17 @@ fun MainScreen(vm: MainViewModel) {
                             roiMode = vm.roiMode,
                             roi = vm.roi,
                             onRoi = vm::updateRoi,
+                            refitKey = vm.editorFullscreen,
                         )
+                        Surface(
+                            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                            shape = MaterialTheme.shapes.large,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                        ) {
+                            TextButton(onClick = { vm.editorFullscreen = !vm.editorFullscreen }) {
+                                Text(if (vm.editorFullscreen) "Свернуть" else "На весь экран")
+                            }
+                        }
                     }
                 }
                 BottomPanel(vm, onScan = startScan)
@@ -167,6 +186,13 @@ private fun NoStripScreen(vm: MainViewModel) {
     }
 }
 
+/** Шаги между точками, по кругу по нажатию на кнопку. */
+private val STEPS = listOf(1, 2, 5, 10)
+
+/**
+ * Нижняя панель редактора. Постоянно видно только нужное при расстановке точек: номер, шаг, подсказка, отправка.
+ * Остальное (скан, рамка поиска, очистка, подробности) раскрывается кнопкой «Ещё», чтобы фото занимало больше места.
+ */
 @Composable
 private fun BottomPanel(vm: MainViewModel, onScan: () -> Unit) {
     val s = vm.settings
@@ -176,29 +202,41 @@ private fun BottomPanel(vm: MainViewModel, onScan: () -> Unit) {
     val complete = LedMapper.coversStrip(vm.anchors, n, skipFirst)
     val placed = vm.anchors.count { it.led in 0 until n }
     var confirmClear by remember { mutableStateOf(false) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
     val busy = vm.sending || vm.processing || vm.scanChecking
     val detected = vm.anchors.count { it.kind == Anchor.DETECTED }
     val doubtful = vm.anchors.count { it.kind == Anchor.DOUBTFUL }
     val manual = vm.anchors.count { it.kind == Anchor.MANUAL }
 
     Surface(tonalElevation = 3.dp) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Следующий светодиод №", style = MaterialTheme.typography.bodyMedium)
-                Spacer(Modifier.weight(1f))
-                OutlinedButton(onClick = { vm.changeNextLed(vm.nextLed - 1) }, enabled = !vm.sending) { Text("−") }
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("№", style = MaterialTheme.typography.titleMedium)
+                OutlinedButton(
+                    onClick = { vm.changeNextLed(vm.nextLed - 1) },
+                    enabled = !vm.sending,
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.size(40.dp),
+                ) { Text("−") }
                 Text(
                     if (vm.nextLed in 0 until n) "${vm.nextLed}" else "—",
-                    modifier = Modifier.widthIn(min = 44.dp),
+                    modifier = Modifier.widthIn(min = 36.dp),
                     textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.titleMedium,
                 )
-                OutlinedButton(onClick = { vm.changeNextLed(vm.nextLed + 1) }, enabled = !vm.sending) { Text("+") }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Шаг между точками:", style = MaterialTheme.typography.bodyMedium)
-                listOf(1, 2, 5, 10).forEach { st ->
-                    FilterChip(selected = s.step == st, onClick = { vm.setStep(st) }, label = { Text("$st") })
+                OutlinedButton(
+                    onClick = { vm.changeNextLed(vm.nextLed + 1) },
+                    enabled = !vm.sending,
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.size(40.dp),
+                ) { Text("+") }
+                Spacer(Modifier.weight(1f))
+                OutlinedButton(
+                    onClick = { vm.setStep(STEPS[(STEPS.indexOf(s.step) + 1) % STEPS.size]) },
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                ) { Text("Шаг ${s.step}") }
+                TextButton(onClick = { expanded = !expanded }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Text(if (expanded) "Меньше" else "Ещё")
                 }
             }
 
@@ -219,24 +257,6 @@ private fun BottomPanel(vm: MainViewModel, onScan: () -> Unit) {
                 color = if (complete) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
             )
 
-            // Новая прошивка сама сообщает, отключён ли первый светодиод. Отметка вручную нужна только для старой.
-            if (!strip.skipFirstFromFirmware) {
-                if (!skipFirst && vm.anchors.isNotEmpty() && vm.anchors.none { it.led == 0 }) {
-                    OutlinedButton(onClick = { vm.setSkipFirst(true) }, enabled = !busy) {
-                        Text("Первый светодиод отключён: пропустить №0")
-                    }
-                } else if (strip.manualSkipFirst) {
-                    TextButton(onClick = { vm.setSkipFirst(false) }, enabled = !busy) { Text("Вернуть точку №0") }
-                }
-            }
-
-            if (detected + doubtful > 0) {
-                Text(
-                    "Найдено сканом: $detected (зелёные), сомнительных: $doubtful (красные), вручную: $manual (голубые)",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
             if (vm.processing || vm.scanChecking) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 Text(
@@ -245,47 +265,78 @@ private fun BottomPanel(vm: MainViewModel, onScan: () -> Unit) {
                 )
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onScan, enabled = !busy) {
-                    Text(if (vm.hasScanFrames) "Пересканировать" else "Скан камерой")
-                }
-                if (doubtful > 0) {
-                    OutlinedButton(onClick = vm::removeDoubtful, enabled = !busy) { Text("Убрать сомнительные ($doubtful)") }
-                }
-            }
             if (vm.roiMode) {
                 Text("Проведите пальцем по фото, выделяя область с лентой", style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = vm::applyRoi, enabled = vm.roi != null) { Text("Искать здесь") }
                     OutlinedButton(onClick = vm::cancelRoi) { Text("Отмена") }
                 }
-            } else if (vm.hasScanFrames) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = vm::startRoi, enabled = !busy) { Text("Рамка поиска") }
-                    if (vm.roi != null) OutlinedButton(onClick = vm::resetRoi, enabled = !busy) { Text("Без рамки") }
-                }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = vm::deleteSelected, enabled = vm.selectedLed != null && !vm.sending) {
-                    Text(if (vm.selectedLed != null) "Удалить №${vm.selectedLed}" else "Удалить точку")
+            if (expanded) {
+                Column(
+                    Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    // Новая прошивка сама сообщает, отключён ли первый светодиод. Отметка вручную нужна только для старой.
+                    if (!strip.skipFirstFromFirmware) {
+                        if (!skipFirst && vm.anchors.isNotEmpty() && vm.anchors.none { it.led == 0 }) {
+                            OutlinedButton(onClick = { vm.setSkipFirst(true) }, enabled = !busy) {
+                                Text("Первый светодиод отключён: пропустить №0")
+                            }
+                        } else if (strip.manualSkipFirst) {
+                            TextButton(onClick = { vm.setSkipFirst(false) }, enabled = !busy) { Text("Вернуть точку №0") }
+                        }
+                    }
+
+                    if (detected + doubtful > 0) {
+                        Text(
+                            "Найдено сканом: $detected (зелёные), сомнительных: $doubtful (красные), вручную: $manual (голубые)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = onScan, enabled = !busy) {
+                            Text(if (vm.hasScanFrames) "Пересканировать" else "Скан камерой")
+                        }
+                        if (doubtful > 0) {
+                            OutlinedButton(onClick = vm::removeDoubtful, enabled = !busy) { Text("Убрать сомнительные ($doubtful)") }
+                        }
+                    }
+                    if (!vm.roiMode && vm.hasScanFrames) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = vm::startRoi, enabled = !busy) { Text("Рамка поиска") }
+                            if (vm.roi != null) OutlinedButton(onClick = vm::resetRoi, enabled = !busy) { Text("Без рамки") }
+                        }
+                    }
+                    OutlinedButton(onClick = { confirmClear = true }, enabled = vm.anchors.isNotEmpty() && !vm.sending) { Text("Очистить все точки") }
+
+                    Text(
+                        "Лента: ${strip.name} (${strip.host})" + if (vm.mapSent) ". Эта карта уже записана в ленту и после этого не менялась." else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-                OutlinedButton(onClick = { confirmClear = true }, enabled = vm.anchors.isNotEmpty() && !vm.sending) { Text("Очистить") }
             }
 
             if (vm.sending) {
                 LinearProgressIndicator(progress = { vm.progress }, modifier = Modifier.fillMaxWidth())
                 OutlinedButton(onClick = vm::cancelSend, modifier = Modifier.fillMaxWidth()) { Text("Остановить") }
             } else {
-                Button(onClick = vm::send, enabled = complete && vm.image != null, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (vm.mapSent) "Отправить ещё раз: ${strip.name} (${strip.host})" else "Отправить на ленту: ${strip.name} (${strip.host})")
-                }
-                if (vm.mapSent) {
-                    Text(
-                        "Эта карта уже записана в ленту и после этого не менялась.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val sel = vm.selectedLed
+                    if (sel != null) {
+                        OutlinedButton(onClick = vm::deleteSelected) { Text("Удалить №$sel") }
+                    }
+                    Button(
+                        onClick = vm::send,
+                        enabled = complete && vm.image != null,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(if (vm.mapSent) "Отправить ещё раз" else "Отправить на ленту")
+                    }
                 }
             }
         }

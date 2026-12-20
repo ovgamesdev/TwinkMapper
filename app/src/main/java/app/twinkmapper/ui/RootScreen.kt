@@ -56,7 +56,7 @@ fun RootScreen(vm: MainViewModel) {
 
     Scaffold(
         bottomBar = {
-            if (!vm.scanScreenOpen) {
+            if (!vm.scanScreenOpen && !(tab == TAB_MAP && vm.editorFullscreen && vm.active != null)) {
                 NavigationBar {
                     tabItem(tab == TAB_CONFIG, { select(TAB_CONFIG) }, Icons.Default.Build, "Лента")
                     tabItem(tab == TAB_EFFECTS, { select(TAB_EFFECTS) }, Icons.Default.Star, "Эффекты")

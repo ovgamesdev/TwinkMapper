@@ -73,6 +73,7 @@ fun PhotoCanvas(
     roiMode: Boolean = false,
     roi: Roi? = null,
     onRoi: (Roi) -> Unit = {},
+    refitKey: Any? = null,
 ) {
     val textMeasurer = rememberTextMeasurer(cacheSize = 512)
     val labelStyle = remember { TextStyle(color = Color.White, fontSize = 12.sp, background = Color(0xAA000000)) }
@@ -91,6 +92,16 @@ fun PhotoCanvas(
             scale = fit
             origin = Offset((viewSize.width - imgW * fit) / 2f, (viewSize.height - imgH * fit) / 2f)
             readyFor = image
+        }
+    }
+
+    // при смене refitKey (например, полноэкранный режим) вид подгоняется под новый размер, когда он уже известен
+    var refitSeen by remember { mutableStateOf(refitKey) }
+    LaunchedEffect(viewSize) {
+        if (refitSeen != refitKey && viewSize != IntSize.Zero) {
+            scale = fit
+            origin = Offset((viewSize.width - imgW * fit) / 2f, (viewSize.height - imgH * fit) / 2f)
+            refitSeen = refitKey
         }
     }
 

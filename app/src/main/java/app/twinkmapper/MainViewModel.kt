@@ -107,6 +107,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Открыт экран камеры. */
     var scanScreenOpen by mutableStateOf(false)
         private set
+
+    /** Редактор карты развёрнут на весь экран: без заголовка, переключателя лент и нижней навигации. */
+    var editorFullscreen by mutableStateOf(false)
     var scanChecking by mutableStateOf(false)
         private set
     var processing by mutableStateOf(false)
