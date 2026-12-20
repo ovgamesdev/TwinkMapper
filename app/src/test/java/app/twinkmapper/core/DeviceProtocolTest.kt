@@ -38,6 +38,10 @@ class DeviceProtocolTest {
         val r = gt(1, 1, 23, 1, 200, 0, 1, 5, 0, 30)
         assertEquals(DeviceConfig(123, true, 200, false, true, 5, false, 30), GtProtocol.parseConfig(r, r.size))
         assertNull(GtProtocol.parseConfig(r, 11))
+        // новая прошивка добавляет 11-м байтом текущий эффект
+        val r2 = gt(1, 1, 23, 1, 200, 0, 1, 5, 0, 30, 7)
+        assertEquals(7, GtProtocol.parseConfig(r2, r2.size)!!.currentEffect)
+        assertNull(GtProtocol.parseConfig(gt(1, 1, 23, 1, 200, 0, 1, 5, 0, 30, 99), 13)!!.currentEffect)
         assertNull(GtProtocol.parseConfig(gt(3, 4, 1, 1, 1, 1, 1, 1, 1, 1), 12))
     }
 

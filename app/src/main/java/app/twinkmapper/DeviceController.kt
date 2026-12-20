@@ -100,7 +100,9 @@ class DeviceController(
             val h = host()
             val p = port()
             try {
-                config = net { TwinkClient(h, p).queryConfig() }
+                val c = net { TwinkClient(h, p).queryConfig() }
+                config = c
+                c.currentEffect?.let { effectIndex = it }
                 loadSchedule()
             } catch (e: CancellationException) {
                 throw e
@@ -313,8 +315,24 @@ class DeviceController(
 
     // ---------- эффекты ----------
 
-    /** Вкладка эффектов открыта: показываем выбранный эффект на ленте и подтягиваем его параметры. */
-    fun openEffects() = selectEffect(effectIndex)
+    /**
+     * Вкладка эффектов открыта: узнаём, какой эффект сейчас на ленте (автосмена могла его поменять),
+     * показываем его и подтягиваем параметры. Старая прошивка текущий эффект не сообщает, тогда берём последний выбранный.
+     */
+    fun openEffects() {
+        scope.launch {
+            val h = host()
+            val p = port()
+            try {
+                net { TwinkClient(h, p).queryConfig() }.currentEffect?.let { effectIndex = it }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // не ответила: остаёмся на последнем известном эффекте, ошибку покажет следующий запрос
+            }
+            selectEffect(effectIndex)
+        }
+    }
 
     fun selectEffect(index: Int) {
         val idx = index.coerceIn(0, GtEffects.COUNT - 1)

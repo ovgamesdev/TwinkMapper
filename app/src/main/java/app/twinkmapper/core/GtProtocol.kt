@@ -134,7 +134,7 @@ object GtProtocol {
     /** Это ответ на [discover]. IP ленты берётся из адреса отправителя датаграммы. */
     fun parseDiscoveryReply(reply: ByteArray, len: Int): Boolean = isReply(reply, len, 0, 4)
 
-    /** Полный ответ на [requestSettings] (10 байт данных, parsing.ino, case 1). */
+    /** Полный ответ на [requestSettings] (11 байт данных, parsing.ino, case 1; прошивка без 11-го байта шлёт 10). */
     fun parseConfig(reply: ByteArray, len: Int): DeviceConfig? {
         if (!isReply(reply, len, 1, 12)) return null
         fun u(i: Int) = reply[i].toInt() and 0xFF
@@ -147,6 +147,7 @@ object GtProtocol {
             periodMin = u(9),
             offTimer = u(10) != 0,
             offMinutes = u(11),
+            currentEffect = if (len >= 13 && u(12) < GtEffects.COUNT) u(12) else null,
         )
     }
 
@@ -180,6 +181,8 @@ data class DeviceConfig(
     val offTimer: Boolean,
     /** Через сколько минут выключиться по таймеру (1–240). */
     val offMinutes: Int,
+    /** Эффект, который сейчас показывает лента; null — старая прошивка его не сообщает. */
+    val currentEffect: Int? = null,
 )
 
 /** Параметры одного эффекта. */
