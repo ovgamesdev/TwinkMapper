@@ -116,7 +116,7 @@ fun MainScreen(vm: MainViewModel) {
                             onMoveEnd = vm::moveFinished,
                             roiMode = vm.roiMode,
                             roi = vm.roi,
-                            onRoi = vm::setRoi,
+                            onRoi = vm::updateRoi,
                         )
                     }
                 }

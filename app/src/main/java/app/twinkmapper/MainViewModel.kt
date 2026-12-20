@@ -340,7 +340,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (hasScanFrames && !processing) roiMode = true
     }
 
-    fun setRoi(r: Roi) {
+    fun updateRoi(r: Roi) {
         roi = r
     }
 
