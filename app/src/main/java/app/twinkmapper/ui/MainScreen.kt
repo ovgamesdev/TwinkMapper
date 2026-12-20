@@ -153,7 +153,7 @@ fun MainScreen(vm: MainViewModel) {
 private fun BottomPanel(vm: MainViewModel, onScan: () -> Unit) {
     val s = vm.settings
     val n = s.ledCount
-    val complete = LedMapper.coversStrip(vm.anchors, n)
+    val complete = LedMapper.coversStrip(vm.anchors, n, s.skipFirst)
     val placed = vm.anchors.count { it.led in 0 until n }
     var confirmClear by remember { mutableStateOf(false) }
     val busy = vm.sending || vm.processing || vm.scanChecking
@@ -183,10 +183,11 @@ private fun BottomPanel(vm: MainViewModel, onScan: () -> Unit) {
             }
 
             val hint = when {
+                complete && s.skipFirst -> "Точек: $placed, светодиодов: $n. Первый светодиод отключён, точка №0 не нужна."
                 complete -> "Точек: $placed, светодиодов: $n. Между точками — линейно."
                 else -> {
                     val need = buildList {
-                        if (vm.anchors.none { it.led == 0 }) add("№0")
+                        if (!s.skipFirst && vm.anchors.none { it.led == 0 }) add("№0")
                         if (vm.anchors.none { it.led == n - 1 }) add("№${n - 1}")
                     }.joinToString(" и ")
                     "Точек: $placed из $n. Нужна точка для $need."
@@ -197,6 +198,12 @@ private fun BottomPanel(vm: MainViewModel, onScan: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = if (complete) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
             )
+
+            if (!s.skipFirst && vm.anchors.isNotEmpty() && vm.anchors.none { it.led == 0 }) {
+                OutlinedButton(onClick = { vm.setSkipFirst(true) }, enabled = !busy) {
+                    Text("Первый светодиод отключён: пропустить №0")
+                }
+            }
 
             if (detected + doubtful > 0) {
                 Text(
@@ -285,6 +292,7 @@ private fun SettingsDialog(
     var flipY by remember { mutableStateOf(settings.flipY) }
     var scanSlot by remember { mutableStateOf(settings.scanSlotMs.toString()) }
     var scanBri by remember { mutableStateOf(settings.scanBri.toString()) }
+    var skipFirst by remember { mutableStateOf(settings.skipFirst) }
     val number = KeyboardOptions(keyboardType = KeyboardType.Number)
 
     AlertDialog(
@@ -305,6 +313,10 @@ private fun SettingsDialog(
                     Text("Верх фото = большой Y", Modifier.weight(1f))
                     Switch(checked = flipY, onCheckedChange = { flipY = it })
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Первый светодиод отключён (точка №0 не нужна)", Modifier.weight(1f))
+                    Switch(checked = skipFirst, onCheckedChange = { skipFirst = it })
+                }
             }
         },
         confirmButton = {
@@ -318,6 +330,7 @@ private fun SettingsDialog(
                         flipY = flipY,
                         scanSlotMs = scanSlot.toIntOrNull() ?: settings.scanSlotMs,
                         scanBri = scanBri.toIntOrNull() ?: settings.scanBri,
+                        skipFirst = skipFirst,
                     ),
                 )
             }) { Text("Сохранить") }

@@ -22,9 +22,13 @@ data class DevPt(val x: Int, val y: Int)
 
 object LedMapper {
 
-    /** Заданы ли первый и последний светодиоды (иначе края нечем определить). */
-    fun coversStrip(anchors: List<Anchor>, n: Int): Boolean =
-        n >= 1 && anchors.any { it.led == 0 } && anchors.any { it.led == n - 1 }
+    /**
+     * Заданы ли первый и последний светодиоды (иначе края нечем определить).
+     * [skipFirst]: первый светодиод отключён, точка №0 не требуется; его положение
+     * берётся от ближайшей опорной точки (см. [interpolate]).
+     */
+    fun coversStrip(anchors: List<Anchor>, n: Int, skipFirst: Boolean = false): Boolean =
+        n >= 1 && (skipFirst || anchors.any { it.led == 0 }) && anchors.any { it.led == n - 1 }
 
     /**
      * Положения всех [n] светодиодов: линейная интерполяция между опорными точками.

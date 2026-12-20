@@ -124,7 +124,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 imageUri = uri
                 anchors = emptyList()
                 selectedLed = null
-                nextLed = 0
+                nextLed = firstLed()
                 lastFrames = null
                 imageIsScan = false
                 roi = null
@@ -194,7 +194,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun clearAll() {
         anchors = emptyList()
         selectedLed = null
-        nextLed = 0
+        nextLed = firstLed()
         persist()
     }
 
@@ -209,11 +209,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         message = "Убрано сомнительных точек: $bad. Положения достроены по соседям"
     }
 
+    /** Номер, с которого начинается расстановка: №1, если первый светодиод отключён. */
+    private fun firstLed(): Int = if (settings.skipFirst && settings.ledCount > 1) 1 else 0
+
     private fun firstMissing(): Int {
         val n = settings.ledCount
         val have = anchors.mapTo(HashSet()) { it.led }
-        return (0 until n).firstOrNull { it !in have } ?: n
+        return (firstLed() until n).firstOrNull { it !in have } ?: n
     }
+
+    /** Первый светодиод отключён: точка №0 не нужна, расстановка идёт с №1. */
+    fun setSkipFirst(skip: Boolean) = updateSettings(settings.copy(skipFirst = skip))
 
     fun changeNextLed(v: Int) {
         nextLed = v.coerceIn(0, max(settings.ledCount - 1, 0))
@@ -233,6 +239,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         settings = fixed
         prefs.saveSettings(fixed)
         nextLed = min(nextLed, fixed.ledCount)
+        if (fixed.skipFirst && fixed.ledCount > 1 && nextLed == 0) nextLed = 1
         persist()
     }
 
@@ -385,7 +392,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val img = image ?: return
         val s = settings
         val n = s.ledCount
-        if (sending || !LedMapper.coversStrip(anchors, n)) return
+        if (sending || !LedMapper.coversStrip(anchors, n, s.skipFirst)) return
 
         val px = anchors.map { Anchor(it.led, it.x * img.width, it.y * img.height) }
         val dev = LedMapper.toDevice(LedMapper.interpolate(px, n)!!, s.flipY)

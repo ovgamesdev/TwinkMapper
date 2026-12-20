@@ -120,6 +120,16 @@ class CoreTest {
         assertFalse(LedMapper.coversStrip(emptyList(), 10))
     }
 
+    @Test fun coverageWithoutFirstLed() {
+        val a = listOf(Anchor(1, 0.2f, 0.3f), Anchor(9, 1f, 1f))
+        assertFalse(LedMapper.coversStrip(a, 10))
+        assertTrue(LedMapper.coversStrip(a, 10, skipFirst = true))
+        assertFalse(LedMapper.coversStrip(listOf(Anchor(1, 0f, 0f)), 10, skipFirst = true)) // последний всё равно нужен
+        // №0 без собственной точки получает положение ближайшей (№1)
+        val p = LedMapper.interpolate(a, 10)!!
+        assertEquals(p[1], p[0])
+    }
+
     @Test fun deviceScalingKeepsAspect() {
         val dev = LedMapper.toDevice(listOf(Pt(0f, 0f), Pt(100f, 50f), Pt(50f, 25f)), flipY = true)
         assertEquals(DevPt(0, 128), dev[0])     // верх фото -> большой Y

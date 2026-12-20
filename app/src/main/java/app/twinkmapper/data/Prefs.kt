@@ -19,6 +19,8 @@ data class Settings(
     val scanSlotMs: Int = 100,
     /** Яркость ленты во время скана, 1–255. */
     val scanBri: Int = 80,
+    /** true — первый светодиод (№0) отключён или закрыт: точка №0 не нужна для отправки. */
+    val skipFirst: Boolean = false,
 )
 
 /** Сохранённая работа: фото и опорные точки (x, y — доли ширины и высоты фото). */
@@ -38,6 +40,7 @@ class Prefs(context: Context) {
             step = sp.getInt("step", d.step),
             scanSlotMs = sp.getInt("scanSlotMs", d.scanSlotMs),
             scanBri = sp.getInt("scanBri", d.scanBri),
+            skipFirst = sp.getBoolean("skipFirst", d.skipFirst),
         )
     }
 
@@ -46,6 +49,7 @@ class Prefs(context: Context) {
             .putString("host", s.host).putInt("port", s.port).putInt("ledCount", s.ledCount)
             .putInt("intervalMs", s.intervalMs).putBoolean("flipY", s.flipY).putInt("step", s.step)
             .putInt("scanSlotMs", s.scanSlotMs).putInt("scanBri", s.scanBri)
+            .putBoolean("skipFirst", s.skipFirst)
             .apply()
     }
 
