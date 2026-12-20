@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -215,7 +217,11 @@ private fun RuleCard(d: DeviceController, index: Int, r: ScheduleRule) {
     }
 }
 
-/** Вкладка «Эффекты»: выбор эффекта, избранное, масштаб и скорость. */
+/** Масштаб и скорость эффекта в прошивке по умолчанию (struct Effects), для миниатюр и пока параметры не загружены. */
+private const val DEFAULT_SCALE = 50
+private const val DEFAULT_SPEED = 150
+
+/** Вкладка «Эффекты»: выбор эффекта, предпросмотр, избранное, масштаб и скорость. */
 @Composable
 fun EffectsScreen(vm: MainViewModel) {
     val d = vm.device
@@ -246,6 +252,7 @@ fun EffectsScreen(vm: MainViewModel) {
                 GtEffects.names.indices.forEach { i ->
                     DropdownMenuItem(
                         text = { Text(GtEffects.label(i)) },
+                        leadingIcon = { EffectPreview(i, DEFAULT_SCALE, DEFAULT_SPEED, Modifier.size(40.dp), animate = false, cols = 6, rows = 6) },
                         onClick = { open = false; d.selectEffect(i) },
                     )
                 }
@@ -253,6 +260,13 @@ fun EffectsScreen(vm: MainViewModel) {
         }
 
         val e = d.effect
+        // предпросмотр обновляется вместе с ползунками; пока параметры не пришли, берём значения по умолчанию
+        EffectPreview(d.effectIndex, e?.scale ?: DEFAULT_SCALE, e?.speed ?: DEFAULT_SPEED, Modifier.fillMaxWidth().height(180.dp))
+        Text(
+            "Примерный вид: раскладка точек условная, цвета считаются так же, как в прошивке.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         if (e == null) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
         } else {
