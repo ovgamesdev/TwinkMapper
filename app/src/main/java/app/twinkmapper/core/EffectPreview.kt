@@ -48,8 +48,15 @@ object EffectCatalog {
     /** Период кадров эффекта в прошивке, мс (Timer effTmr(30)). */
     const val FRAME_MS = 30
 
-    /** Рендерер встроенного эффекта прошивки с номером [index]. */
-    fun renderer(index: Int): EffectRenderer {
+    /** Шумовой ли это эффект (вторая половина списка). */
+    fun isNoise(index: Int): Boolean = index.coerceIn(0, GtEffects.COUNT - 1) >= PALETTES
+
+    /**
+     * Рендерер встроенного эффекта прошивки с номером [index].
+     * [contrast] (в процентах, 100 = как на ленте) растягивает шум вокруг середины палитры: настоящий шум
+     * держится в узком диапазоне, и в мелких миниатюрах эффект выглядит почти однотонным. На градиенты не влияет.
+     */
+    fun renderer(index: Int, contrast: Int = 100): EffectRenderer {
         val i = index.coerceIn(0, GtEffects.COUNT - 1)
         val pal = i % PALETTES
         return if (i < PALETTES) {
@@ -63,7 +70,8 @@ object EffectCatalog {
         } else {
             EffectRenderer { l, scale, phase, out ->
                 for (k in 0 until l.size) {
-                    val idx = FastNoise.inoise8((l.x[k] * scale / 10) and 0xFFFF, (l.y[k] * scale / 10) and 0xFFFF, phase and 0xFFFF)
+                    val n = FastNoise.inoise8((l.x[k] * scale / 10) and 0xFFFF, (l.y[k] * scale / 10) and 0xFFFF, phase and 0xFFFF)
+                    val idx = if (contrast == 100) n else (128 + (n - 128) * contrast / 100).coerceIn(0, 255)
                     out[k] = EffectPalettes.color(pal, idx)
                 }
             }

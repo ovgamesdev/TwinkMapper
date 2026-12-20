@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import app.twinkmapper.DeviceController
 import app.twinkmapper.MainViewModel
 import app.twinkmapper.ScheduleInfo
+import app.twinkmapper.core.EffectCatalog
 import app.twinkmapper.core.GtEffects
 import app.twinkmapper.core.GtProtocol
 import app.twinkmapper.core.ScheduleRule
@@ -221,6 +222,10 @@ private fun RuleCard(d: DeviceController, index: Int, r: ScheduleRule) {
 private const val DEFAULT_SCALE = 50
 private const val DEFAULT_SPEED = 150
 
+/** Миниатюры шумовых эффектов: масштаб и усиление контраста (в процентах), только для читаемости. */
+private const val THUMB_NOISE_SCALE = 80
+private const val THUMB_NOISE_CONTRAST = 300
+
 /** Вкладка «Эффекты»: выбор эффекта, предпросмотр, избранное, масштаб и скорость. */
 @Composable
 fun EffectsScreen(vm: MainViewModel) {
@@ -252,7 +257,14 @@ fun EffectsScreen(vm: MainViewModel) {
                 GtEffects.names.indices.forEach { i ->
                     DropdownMenuItem(
                         text = { Text(GtEffects.label(i)) },
-                        leadingIcon = { EffectPreview(i, DEFAULT_SCALE, DEFAULT_SPEED, Modifier.size(40.dp), animate = false, cols = 6, rows = 6) },
+                        leadingIcon = {
+                            // у шума в маленькой миниатюре почти нет контраста: берём мельче масштаб и растягиваем
+                            val noise = EffectCatalog.isNoise(i)
+                            EffectPreview(
+                                i, if (noise) THUMB_NOISE_SCALE else DEFAULT_SCALE, DEFAULT_SPEED, Modifier.size(40.dp),
+                                animate = false, cols = 6, rows = 6, contrast = if (noise) THUMB_NOISE_CONTRAST else 100,
+                            )
+                        },
                         onClick = { open = false; d.selectEffect(i) },
                     )
                 }

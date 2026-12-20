@@ -58,6 +58,20 @@ class EffectPreviewTest {
         assertEquals(0xFFFF - 1, EffectCatalog.advance(0, 100))
     }
 
+    @Test fun noiseContrast() {
+        val layout = PreviewLayout.grid(6, 6)
+        val plain = IntArray(layout.size)
+        val boosted = IntArray(layout.size)
+        EffectCatalog.renderer(14).render(layout, 80, 400, plain)
+        EffectCatalog.renderer(14, 300).render(layout, 80, 400, boosted)
+        assertTrue(EffectCatalog.isNoise(14) && !EffectCatalog.isNoise(3))
+        assertTrue("контраст меняет картинку шума", !plain.contentEquals(boosted))
+        // градиенты контраст не трогает
+        EffectCatalog.renderer(3).render(layout, 50, 400, plain)
+        EffectCatalog.renderer(3, 300).render(layout, 50, 400, boosted)
+        assertArrayEquals(plain, boosted)
+    }
+
     @Test fun renderers() {
         val layout = PreviewLayout.grid(8, 8)
         assertEquals(64, layout.size)

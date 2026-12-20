@@ -22,7 +22,7 @@ import app.twinkmapper.core.PreviewLayout
 /**
  * Предпросмотр эффекта: точки гирлянды на тёмном фоне, цвета считаются так же, как на ленте (см. EffectPreview.kt в core).
  * [renderer] можно подставить свой (генератор эффектов), по умолчанию берётся встроенный эффект [index].
- * При [animate] = false рисуется один кадр (для миниатюр в меню).
+ * При [animate] = false рисуется один кадр (для миниатюр в меню). [contrast] усиливает шум, см. [EffectCatalog.renderer].
  */
 @Composable
 fun EffectPreview(
@@ -33,7 +33,8 @@ fun EffectPreview(
     animate: Boolean = true,
     cols: Int = 10,
     rows: Int = 7,
-    renderer: EffectRenderer = remember(index) { EffectCatalog.renderer(index) },
+    contrast: Int = 100,
+    renderer: EffectRenderer = remember(index, contrast) { EffectCatalog.renderer(index, contrast) },
 ) {
     val layout = remember(cols, rows) { PreviewLayout.grid(cols, rows) }
     val colors = remember(layout) { IntArray(layout.size) }
