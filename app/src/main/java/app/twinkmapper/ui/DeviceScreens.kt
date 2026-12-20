@@ -28,6 +28,8 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -35,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -296,6 +299,20 @@ fun EffectsScreen(vm: MainViewModel) {
             return@Column
         }
 
+        // общие значения и их сброс на отдельной вкладке, чтобы не нажать случайно
+        val globals = d.globals
+        var page by rememberSaveable { mutableStateOf(0) }
+        if (globals != null) {
+            TabRow(selectedTabIndex = page) {
+                Tab(selected = page == 0, onClick = { page = 0 }, text = { Text("Эффект") })
+                Tab(selected = page == 1, onClick = { page = 1 }, text = { Text("Для всех эффектов") })
+            }
+        }
+        if (globals != null && page == 1) {
+            GlobalEffectParamsSection(d, globals)
+            return@Column
+        }
+
         var open by remember { mutableStateOf(false) }
         Box {
             OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
@@ -343,20 +360,22 @@ fun EffectsScreen(vm: MainViewModel) {
                 onReset = if (g != null && e.ownSpeed) d::resetOwnSpeed else null,
             )
         }
-        d.globals?.let { GlobalEffectParamsSection(d, it) }
         GenExamplesSection()
     }
 }
 
 /**
- * Общие масштаб и скорость всех эффектов. Эффект без своего значения идёт за общим; значение, которое меняют
- * у отдельного эффекта, становится его собственным. Масштаб у градиентов и у шума считается по-разному, поэтому он два.
+ * Вкладка «Для всех эффектов»: общие масштаб и скорость. Эффект без своего значения идёт за общим; значение, которое
+ * меняют у отдельного эффекта, становится его собственным. Масштаб у градиентов и у шума считается по-разному, поэтому он два.
+ * Кнопки сброса стоят здесь, подальше от основного экрана, и спрашивают подтверждение.
  */
 @Composable
 private fun GlobalEffectParamsSection(d: DeviceController, g: GlobalEffectParams) {
-    var confirmReset by remember { mutableStateOf(false) }
-    HorizontalDivider()
-    Text("Для всех эффектов", style = MaterialTheme.typography.titleMedium)
+    var confirm by remember { mutableStateOf(0) } // 1 — сбросить общие значения, 2 — сбросить все индивидуальные
+    val e = d.effect
+    // предпросмотр выбранного эффекта: видно, как общие значения меняют его
+    Text(GtEffects.label(d.effectIndex), style = MaterialTheme.typography.titleMedium)
+    EffectPreview(d.effectIndex, e?.scale ?: g.scaleFor(d.effectIndex), e?.speed ?: g.speed, Modifier.fillMaxWidth().height(140.dp))
     Text(
         "Эффекты без своих значений идут по общим. Значение, изменённое у отдельного эффекта, становится его собственным.",
         style = MaterialTheme.typography.bodySmall,
@@ -365,16 +384,29 @@ private fun GlobalEffectParamsSection(d: DeviceController, g: GlobalEffectParams
     SliderRow("Масштаб градиентов", g.scaleGradient, 0, 255, onChange = { d.setGlobalScale(noise = false, v = it) })
     SliderRow("Масштаб шума", g.scaleNoise, 0, 255, onChange = { d.setGlobalScale(noise = true, v = it) })
     SliderRow("Скорость", g.speed, 0, 255, d::setGlobalSpeed)
-    OutlinedButton(onClick = { confirmReset = true }, modifier = Modifier.fillMaxWidth()) {
-        Text("Сбросить все индивидуальные")
-    }
-    if (confirmReset) {
+    HorizontalDivider()
+    Text("Сброс", style = MaterialTheme.typography.titleMedium)
+    OutlinedButton(onClick = { confirm = 1 }, modifier = Modifier.fillMaxWidth()) { Text("Сбросить общие значения") }
+    OutlinedButton(onClick = { confirm = 2 }, modifier = Modifier.fillMaxWidth()) { Text("Сбросить все индивидуальные") }
+    if (confirm != 0) {
+        val resetGlobals = confirm == 1
         AlertDialog(
-            onDismissRequest = { confirmReset = false },
-            title = { Text("Сбросить индивидуальные значения?") },
-            text = { Text("У всех эффектов масштаб и скорость снова станут общими. Собственные значения эффектов будут потеряны.") },
-            confirmButton = { TextButton(onClick = { confirmReset = false; d.resetAllOwn() }) { Text("Сбросить") } },
-            dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Отмена") } },
+            onDismissRequest = { confirm = 0 },
+            title = { Text(if (resetGlobals) "Сбросить общие значения?" else "Сбросить индивидуальные значения?") },
+            text = {
+                Text(
+                    if (resetGlobals) {
+                        "Общие масштаб и скорость вернутся к заводским: масштаб ${GlobalEffectParams.DEFAULT_SCALE}, " +
+                            "скорость ${GlobalEffectParams.DEFAULT_SPEED}. Собственные значения эффектов не изменятся."
+                    } else {
+                        "У всех эффектов масштаб и скорость снова станут общими. Собственные значения эффектов будут потеряны."
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { confirm = 0; if (resetGlobals) d.resetGlobals() else d.resetAllOwn() }) { Text("Сбросить") }
+            },
+            dismissButton = { TextButton(onClick = { confirm = 0 }) { Text("Отмена") } },
         )
     }
 }

@@ -68,6 +68,16 @@ class GlobalEffectParamsTest {
         assertEquals(both, both.withGlobal(g, 3))
     }
 
+    @Test fun factoryValues() {
+        val g = GlobalEffectParams(1, 80, 120, 200)
+        assertEquals(GlobalEffectParams(1, 50, 50, 150), g.factory())
+        assertEquals(50, GlobalEffectParams.DEFAULT_SCALE)
+        assertEquals(150, GlobalEffectParams.DEFAULT_SPEED)
+        // свои значения эффекта после сброса общих остаются, свободные эффекты идут за заводскими
+        val own = EffectParams(false, 77, 66, ownScale = true)
+        assertEquals(EffectParams(false, 77, 150, ownScale = true), own.withGlobal(g.factory(), 3))
+    }
+
     @Test fun resetBringsEffectBackToGlobal() {
         val g = GlobalEffectParams(1, 30, 90, 140)
         val own = EffectParams(true, 77, 66, ownScale = true, ownSpeed = true)

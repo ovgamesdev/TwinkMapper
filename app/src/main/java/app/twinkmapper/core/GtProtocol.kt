@@ -342,6 +342,14 @@ data class EffectParams(
  */
 data class GlobalEffectParams(val version: Int, val scaleGradient: Int, val scaleNoise: Int, val speed: Int) {
     fun scaleFor(effect: Int): Int = if (EffectCatalog.isNoise(effect)) scaleNoise else scaleGradient
+
+    /** Заводские общие значения (как в struct EffGlob прошивки). */
+    fun factory(): GlobalEffectParams = copy(scaleGradient = DEFAULT_SCALE, scaleNoise = DEFAULT_SCALE, speed = DEFAULT_SPEED)
+
+    companion object {
+        const val DEFAULT_SCALE = 50
+        const val DEFAULT_SPEED = 150
+    }
 }
 
 /** Эффекты прошивки: ACTIVE_PALETTES (11) градиентов и столько же «шумовых» (перлин) вариантов. */

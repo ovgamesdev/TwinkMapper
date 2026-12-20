@@ -506,6 +506,43 @@ class DeviceController(
     }
 
     /**
+     * Общие масштаб и скорость возвращаются к заводским (масштаб 50, скорость 150); свои значения эффектов не трогаются.
+     * Команды идемпотентны, но ответа не дают: шлём и сверяем с лентой, при расхождении повторяем.
+     */
+    fun resetGlobals() {
+        val g = globals ?: return
+        val idx = effectIndex
+        val gen = epoch
+        val want = g.factory()
+        globals = want
+        effect = effect?.withGlobal(want, idx)
+        // ещё не ушедшие общие значения после сброса не нужны
+        synchronized(pending) { pending.keys.removeAll { it == "fxg:grad" || it == "fxg:noise" || it == "fxg:speed" } }
+        scope.launch {
+            val h = host()
+            val p = port()
+            try {
+                repeat(RESET_ATTEMPTS) {
+                    net { TwinkClient(h, p).send(GtProtocol.setGlobalScaleGradient(want.scaleGradient)) }
+                    net { TwinkClient(h, p).send(GtProtocol.setGlobalScaleNoise(want.scaleNoise)) }
+                    net { TwinkClient(h, p).send(GtProtocol.setGlobalSpeed(want.speed)) }
+                    val r = net { TwinkClient(h, p).queryGlobalParams() }
+                    if (gen != epoch) return@launch
+                    if (r != null && r.scaleGradient == want.scaleGradient && r.scaleNoise == want.scaleNoise && r.speed == want.speed) {
+                        globals = r
+                        return@launch
+                    }
+                }
+                onMessage("Лента не подтвердила сброс общих значений")
+            } catch (ex: CancellationException) {
+                throw ex
+            } catch (ex: Exception) {
+                if (gen == epoch) onMessage(describe(ex))
+            }
+        }
+    }
+
+    /**
      * У всех эффектов масштаб и скорость снова общие. Команда идемпотентна, но ответа не даёт, поэтому шлём её дважды
      * и сверяем с лентой: спрашиваем выбранный эффект и повторяем, пока у него остаются свои значения.
      */
