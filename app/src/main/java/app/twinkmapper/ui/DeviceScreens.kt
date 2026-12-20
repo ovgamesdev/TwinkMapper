@@ -42,6 +42,8 @@ import app.twinkmapper.DeviceController
 import app.twinkmapper.MainViewModel
 import app.twinkmapper.ScheduleInfo
 import app.twinkmapper.core.EffectCatalog
+import app.twinkmapper.core.GenExamples
+import app.twinkmapper.core.GenRenderer
 import app.twinkmapper.core.GtEffects
 import app.twinkmapper.core.GtProtocol
 import app.twinkmapper.core.ScheduleRule
@@ -286,5 +288,26 @@ fun EffectsScreen(vm: MainViewModel) {
             SliderRow("Масштаб", e.scale, 0, 255, d::setScale)
             SliderRow("Скорость", e.speed, 0, 255, d::setSpeed)
         }
+        GenExamplesSection()
     }
+}
+
+/** Примеры генератора эффектов: предпросмотр того, что позже можно будет сохранять на ленту. */
+@Composable
+private fun GenExamplesSection() {
+    var sel by remember { mutableStateOf(0) }
+    val ex = GenExamples.all[sel]
+    HorizontalDivider()
+    Text("Генератор эффектов (примеры)", style = MaterialTheme.typography.titleMedium)
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        GenExamples.all.forEachIndexed { i, g ->
+            FilterChip(selected = i == sel, onClick = { sel = i }, label = { Text(g.name) })
+        }
+    }
+    EffectPreview(0, ex.scale, ex.speed, Modifier.fillMaxWidth().height(180.dp), renderer = remember(ex) { GenRenderer(ex) })
+    Text(
+        "Пока только предпросмотр: на ленту эти эффекты не отправляются.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
