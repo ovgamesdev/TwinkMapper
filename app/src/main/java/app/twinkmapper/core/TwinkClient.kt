@@ -64,6 +64,10 @@ class TwinkClient(private val host: String, private val port: Int = GtProtocol.D
         request(GtProtocol.selectEffect(index), attempts, timeoutMs, GtProtocol::parseEffect)
             ?: throw NoReplyException(host, port)
 
+    /** Общие масштаб и скорость эффектов; null — прошивка без них (или лента не ответила). */
+    fun queryGlobalParams(attempts: Int = 2, timeoutMs: Int = 600): GlobalEffectParams? =
+        request(GtProtocol.globalParamsQuery(), attempts, timeoutMs, GtProtocol::parseGlobalParams)
+
     /** Состояние расписания; null — прошивка без расписания (или лента не ответила). */
     fun queryScheduleStatus(attempts: Int = 2, timeoutMs: Int = 600): ScheduleStatus? =
         request(GtProtocol.scheduleStatusQuery(), attempts, timeoutMs, GtProtocol::parseScheduleStatus)

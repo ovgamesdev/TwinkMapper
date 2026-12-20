@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import app.twinkmapper.core.DeviceConfig
 import app.twinkmapper.core.Discovery
 import app.twinkmapper.core.EffectParams
+import app.twinkmapper.core.GlobalEffectParams
 import app.twinkmapper.core.Found
 import app.twinkmapper.core.GtEffects
 import app.twinkmapper.core.GtProtocol
@@ -63,6 +64,10 @@ class DeviceController(
     var effect by mutableStateOf<EffectParams?>(null)
         private set
 
+    /** Общие масштаб и скорость эффектов; null — прошивка без них или ещё не загружены. */
+    var globals by mutableStateOf<GlobalEffectParams?>(null)
+        private set
+
     /** null — прошивка без расписания или оно ещё не загружено. */
     var schedule by mutableStateOf<ScheduleInfo?>(null)
         private set
@@ -110,6 +115,7 @@ class DeviceController(
         synchronized(pending) { pending.clear() }
         config = null
         effect = null
+        globals = null
         schedule = null
         loading = false
     }
@@ -387,6 +393,27 @@ class DeviceController(
                 // не ответила: остаёмся на последнем известном эффекте, ошибку покажет следующий запрос
             }
             selectEffect(effectIndex)
+            loadGlobals()
+        }
+    }
+
+    /** Общие масштаб и скорость: старая прошивка не отвечает, тогда блок общих параметров не показывается. */
+    private fun loadGlobals() {
+        val gen = epoch
+        scope.launch {
+            val h = host()
+            val p = port()
+            try {
+                val g = net { TwinkClient(h, p).queryGlobalParams() }
+                if (gen != epoch) return@launch
+                globals = g
+                // эффект без своего значения мог прийти с прежними числами: приводим к общим
+                if (g != null) effect = effect?.withGlobal(g, effectIndex)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // не ответила: остаёмся без общих параметров, ошибку покажут другие запросы
+            }
         }
     }
 
@@ -418,9 +445,54 @@ class DeviceController(
 
     fun setFavorite(on: Boolean) = changeEffect("fav", GtProtocol.setFavorite(on)) { it.copy(favorite = on) }
 
-    fun setScale(v: Int) = changeEffect("scale", GtProtocol.setScale(v)) { it.copy(scale = v.coerceIn(0, 255)) }
+    /** Масштаб выбранного эффекта: с этого момента у него своё значение. */
+    fun setScale(v: Int) = changeEffect("scale", GtProtocol.setScale(v)) { it.copy(scale = v.coerceIn(0, 255), ownScale = true) }
 
-    fun setSpeed(v: Int) = changeEffect("speed", GtProtocol.setSpeed(v)) { it.copy(speed = v.coerceIn(0, 255)) }
+    /** Скорость выбранного эффекта: с этого момента у него своё значение. */
+    fun setSpeed(v: Int) = changeEffect("speed", GtProtocol.setSpeed(v)) { it.copy(speed = v.coerceIn(0, 255), ownSpeed = true) }
+
+    /** Масштаб выбранного эффекта снова общий. */
+    fun resetOwnScale() {
+        val g = globals ?: return
+        changeEffect("scale", GtProtocol.resetOwnScale()) { it.copy(ownScale = false).withGlobal(g, effectIndex) }
+    }
+
+    /** Скорость выбранного эффекта снова общая. */
+    fun resetOwnSpeed() {
+        val g = globals ?: return
+        changeEffect("speed", GtProtocol.resetOwnSpeed()) { it.copy(ownSpeed = false).withGlobal(g, effectIndex) }
+    }
+
+    /** Общий масштаб градиентов ([noise] = false) или шума. Эффекты без своего значения идут за ним. */
+    fun setGlobalScale(noise: Boolean, v: Int) {
+        val g = globals ?: return
+        val x = v.coerceIn(0, 255)
+        val ng = if (noise) g.copy(scaleNoise = x) else g.copy(scaleGradient = x)
+        globals = ng
+        effect = effect?.withGlobal(ng, effectIndex)
+        enqueue(
+            if (noise) "fxg:noise" else "fxg:grad",
+            if (noise) GtProtocol.setGlobalScaleNoise(x) else GtProtocol.setGlobalScaleGradient(x),
+        )
+    }
+
+    /** Общая скорость эффектов. */
+    fun setGlobalSpeed(v: Int) {
+        val g = globals ?: return
+        val ng = g.copy(speed = v.coerceIn(0, 255))
+        globals = ng
+        effect = effect?.withGlobal(ng, effectIndex)
+        enqueue("fxg:speed", GtProtocol.setGlobalSpeed(ng.speed))
+    }
+
+    /** У всех эффектов масштаб и скорость снова общие. */
+    fun resetAllOwn() {
+        val g = globals ?: return
+        // ещё не ушедшие на ленту масштаб и скорость выбранного эффекта после сброса не нужны
+        synchronized(pending) { pending.keys.removeAll { it == "fx:scale" || it == "fx:speed" } }
+        effect = effect?.copy(ownScale = false, ownSpeed = false)?.withGlobal(g, effectIndex)
+        enqueue("fxg:reset", GtProtocol.resetAllOwn())
+    }
 
     /**
      * Ушли с вкладки эффектов: прошивка показывает выбранный эффект, пока он «форсирован». Любая команда

@@ -156,6 +156,27 @@ object GtProtocol {
     fun setScale(v: Int) = pkt(4, 2, v.coerceIn(0, 255))
     fun setSpeed(v: Int) = pkt(4, 3, v.coerceIn(0, 255))
 
+    /** Масштаб выбранного эффекта снова общий (4, 8). Нужна прошивка с общими параметрами. */
+    fun resetOwnScale() = pkt(4, 8)
+
+    /** Скорость выбранного эффекта снова общая (4, 9). */
+    fun resetOwnSpeed() = pkt(4, 9)
+
+    /** Запрос общих масштаба и скорости эффектов (6, 0). Старая прошивка не ответит. */
+    fun globalParamsQuery() = pkt(6, 0)
+
+    /** Общий масштаб градиентных эффектов (6, 1). */
+    fun setGlobalScaleGradient(v: Int) = pkt(6, 1, v.coerceIn(0, 255))
+
+    /** Общий масштаб шумовых эффектов (6, 2). */
+    fun setGlobalScaleNoise(v: Int) = pkt(6, 2, v.coerceIn(0, 255))
+
+    /** Общая скорость эффектов (6, 3). */
+    fun setGlobalSpeed(v: Int) = pkt(6, 3, v.coerceIn(0, 255))
+
+    /** Убрать «свои» значения у всех эффектов: все идут по общим (6, 4). */
+    fun resetAllOwn() = pkt(6, 4)
+
     // ---------- время и расписание вкл/выкл (parsing.ino, группа команд 5) ----------
 
     /** Состояние расписания; прошивка без расписания на эту команду не отвечает. */
@@ -247,6 +268,20 @@ object GtProtocol {
             favorite = (reply[3].toInt() and 0xFF) != 0,
             scale = reply[4].toInt() and 0xFF,
             speed = reply[5].toInt() and 0xFF,
+            // новая прошивка добавляет байт флагов: бит 0 — свой масштаб, бит 1 — своя скорость
+            ownScale = len >= 7 && (reply[6].toInt() and 1) != 0,
+            ownSpeed = len >= 7 && (reply[6].toInt() and 2) != 0,
+        )
+    }
+
+    /** Ответ на [globalParamsQuery]: версия, общий масштаб градиентов и шума, общая скорость. */
+    fun parseGlobalParams(reply: ByteArray, len: Int): GlobalEffectParams? {
+        if (!isReply(reply, len, 6, 7)) return null
+        return GlobalEffectParams(
+            version = reply[3].toInt() and 0xFF,
+            scaleGradient = reply[4].toInt() and 0xFF,
+            scaleNoise = reply[5].toInt() and 0xFF,
+            speed = reply[6].toInt() and 0xFF,
         )
     }
 
@@ -283,8 +318,31 @@ data class Identity(val lastOctet: Int, val chipId: Long?, val caps: Int?) {
     val disableFirst: Boolean? get() = caps?.let { (it and GtProtocol.CAP_DISABLE_FIRST) != 0 }
 }
 
-/** Параметры одного эффекта. */
-data class EffectParams(val favorite: Boolean, val scale: Int, val speed: Int)
+/**
+ * Параметры одного эффекта: действующие масштаб и скорость. [ownScale] и [ownSpeed]: значение у эффекта своё,
+ * иначе оно общее (см. [GlobalEffectParams]). Старая прошивка общих значений не знает, флаги у неё всегда false.
+ */
+data class EffectParams(
+    val favorite: Boolean,
+    val scale: Int,
+    val speed: Int,
+    val ownScale: Boolean = false,
+    val ownSpeed: Boolean = false,
+) {
+    /** Параметры эффекта [index] при общих значениях [g]: без своего значения масштаб и скорость берутся общие. */
+    fun withGlobal(g: GlobalEffectParams, index: Int): EffectParams = copy(
+        scale = if (ownScale) scale else g.scaleFor(index),
+        speed = if (ownSpeed) speed else g.speed,
+    )
+}
+
+/**
+ * Общие масштаб и скорость эффектов ленты. Масштаб у градиентов и у шума считается по-разному,
+ * поэтому у каждой группы он свой; скорость одна.
+ */
+data class GlobalEffectParams(val version: Int, val scaleGradient: Int, val scaleNoise: Int, val speed: Int) {
+    fun scaleFor(effect: Int): Int = if (EffectCatalog.isNoise(effect)) scaleNoise else scaleGradient
+}
 
 /** Эффекты прошивки: ACTIVE_PALETTES (11) градиентов и столько же «шумовых» (перлин) вариантов. */
 object GtEffects {

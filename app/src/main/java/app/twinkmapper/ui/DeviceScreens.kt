@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -27,6 +29,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,6 +47,7 @@ import app.twinkmapper.ScheduleInfo
 import app.twinkmapper.core.EffectCatalog
 import app.twinkmapper.core.GenExamples
 import app.twinkmapper.core.GenRenderer
+import app.twinkmapper.core.GlobalEffectParams
 import app.twinkmapper.core.GtEffects
 import app.twinkmapper.core.GtProtocol
 import app.twinkmapper.core.ScheduleRule
@@ -62,10 +66,29 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
 }
 
 @Composable
-private fun SliderRow(label: String, value: Int, min: Int, max: Int, onChange: (Int) -> Unit) {
+private fun SliderRow(
+    label: String,
+    value: Int,
+    min: Int,
+    max: Int,
+    onChange: (Int) -> Unit,
+    /** Пометка рядом с названием («свой» / «общий»); null — без пометки. */
+    tag: String? = null,
+    /** Кнопка «Сбросить» рядом с названием; null — без кнопки. */
+    onReset: (() -> Unit)? = null,
+) {
     Column {
-        Row(Modifier.fillMaxWidth()) {
-            Text(label, Modifier.weight(1f))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(label)
+            if (tag != null) {
+                Text(
+                    "  $tag",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (onReset != null) TextButton(onClick = onReset) { Text("Сбросить") }
+            Spacer(Modifier.weight(1f))
             Text("$value", style = MaterialTheme.typography.bodyMedium)
         }
         Slider(
@@ -308,10 +331,51 @@ fun EffectsScreen(vm: MainViewModel) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
         } else {
             SwitchRow("Избранный (участвует в автосмене)", e.favorite, d::setFavorite)
-            SliderRow("Масштаб", e.scale, 0, 255, d::setScale)
-            SliderRow("Скорость", e.speed, 0, 255, d::setSpeed)
+            val g = d.globals
+            SliderRow(
+                "Масштаб", e.scale, 0, 255, d::setScale,
+                tag = if (g != null) (if (e.ownScale) "свой" else "общий") else null,
+                onReset = if (g != null && e.ownScale) d::resetOwnScale else null,
+            )
+            SliderRow(
+                "Скорость", e.speed, 0, 255, d::setSpeed,
+                tag = if (g != null) (if (e.ownSpeed) "своя" else "общая") else null,
+                onReset = if (g != null && e.ownSpeed) d::resetOwnSpeed else null,
+            )
         }
+        d.globals?.let { GlobalEffectParamsSection(d, it) }
         GenExamplesSection()
+    }
+}
+
+/**
+ * Общие масштаб и скорость всех эффектов. Эффект без своего значения идёт за общим; значение, которое меняют
+ * у отдельного эффекта, становится его собственным. Масштаб у градиентов и у шума считается по-разному, поэтому он два.
+ */
+@Composable
+private fun GlobalEffectParamsSection(d: DeviceController, g: GlobalEffectParams) {
+    var confirmReset by remember { mutableStateOf(false) }
+    HorizontalDivider()
+    Text("Для всех эффектов", style = MaterialTheme.typography.titleMedium)
+    Text(
+        "Эффекты без своих значений идут по общим. Значение, изменённое у отдельного эффекта, становится его собственным.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    SliderRow("Масштаб градиентов", g.scaleGradient, 0, 255, onChange = { d.setGlobalScale(noise = false, v = it) })
+    SliderRow("Масштаб шума", g.scaleNoise, 0, 255, onChange = { d.setGlobalScale(noise = true, v = it) })
+    SliderRow("Скорость", g.speed, 0, 255, d::setGlobalSpeed)
+    OutlinedButton(onClick = { confirmReset = true }, modifier = Modifier.fillMaxWidth()) {
+        Text("Сбросить все индивидуальные")
+    }
+    if (confirmReset) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            title = { Text("Сбросить индивидуальные значения?") },
+            text = { Text("У всех эффектов масштаб и скорость снова станут общими. Собственные значения эффектов будут потеряны.") },
+            confirmButton = { TextButton(onClick = { confirmReset = false; d.resetAllOwn() }) { Text("Сбросить") } },
+            dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Отмена") } },
+        )
     }
 }
 
