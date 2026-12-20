@@ -452,15 +452,35 @@ class DeviceController(
     fun setSpeed(v: Int) = changeEffect("speed", GtProtocol.setSpeed(v)) { it.copy(speed = v.coerceIn(0, 255), ownSpeed = true) }
 
     /** Масштаб выбранного эффекта снова общий. */
-    fun resetOwnScale() {
-        val g = globals ?: return
-        changeEffect("scale", GtProtocol.resetOwnScale()) { it.copy(ownScale = false).withGlobal(g, effectIndex) }
-    }
+    fun resetOwnScale() = resetOwn("scale", GtProtocol.resetOwnScale()) { it.copy(ownScale = false) }
 
     /** Скорость выбранного эффекта снова общая. */
-    fun resetOwnSpeed() {
+    fun resetOwnSpeed() = resetOwn("speed", GtProtocol.resetOwnSpeed()) { it.copy(ownSpeed = false) }
+
+    /**
+     * Сброс «своего» значения у выбранного эффекта. Команда повторяется, пока лента не ответит параметрами эффекта:
+     * на экране остаётся то, что лента подтвердила, а не то, что мы предположили.
+     */
+    private fun resetOwn(key: String, packet: ByteArray, edit: (EffectParams) -> EffectParams) {
         val g = globals ?: return
-        changeEffect("speed", GtProtocol.resetOwnSpeed()) { it.copy(ownSpeed = false).withGlobal(g, effectIndex) }
+        val e = effect ?: return
+        val idx = effectIndex
+        val gen = epoch
+        effect = edit(e).withGlobal(g, idx)
+        // значение, не успевшее уйти на ленту, после сброса не нужно: оно снова сделало бы его своим
+        synchronized(pending) { pending.remove("fx:$key") }
+        scope.launch {
+            val h = host()
+            val p = port()
+            try {
+                val r = net { TwinkClient(h, p).resetEffect(packet) }
+                if (gen == epoch && effectIndex == idx) effect = r
+            } catch (ex: CancellationException) {
+                throw ex
+            } catch (ex: Exception) {
+                if (gen == epoch) onMessage(describe(ex))
+            }
+        }
     }
 
     /** Общий масштаб градиентов ([noise] = false) или шума. Эффекты без своего значения идут за ним. */
@@ -485,13 +505,36 @@ class DeviceController(
         enqueue("fxg:speed", GtProtocol.setGlobalSpeed(ng.speed))
     }
 
-    /** У всех эффектов масштаб и скорость снова общие. */
+    /**
+     * У всех эффектов масштаб и скорость снова общие. Команда идемпотентна, но ответа не даёт, поэтому шлём её дважды
+     * и сверяем с лентой: спрашиваем выбранный эффект и повторяем, пока у него остаются свои значения.
+     */
     fun resetAllOwn() {
         val g = globals ?: return
+        val idx = effectIndex
+        val gen = epoch
         // ещё не ушедшие на ленту масштаб и скорость выбранного эффекта после сброса не нужны
         synchronized(pending) { pending.keys.removeAll { it == "fx:scale" || it == "fx:speed" } }
-        effect = effect?.copy(ownScale = false, ownSpeed = false)?.withGlobal(g, effectIndex)
-        enqueue("fxg:reset", GtProtocol.resetAllOwn())
+        effect = effect?.copy(ownScale = false, ownSpeed = false)?.withGlobal(g, idx)
+        scope.launch {
+            val h = host()
+            val p = port()
+            try {
+                repeat(RESET_ATTEMPTS) {
+                    net { TwinkClient(h, p).send(GtProtocol.resetAllOwn()) }
+                    net { TwinkClient(h, p).send(GtProtocol.resetAllOwn()) }
+                    val r = net { TwinkClient(h, p).queryEffect(idx) }
+                    if (gen != epoch) return@launch
+                    if (effectIndex == idx) effect = r
+                    if (!r.ownScale && !r.ownSpeed) return@launch
+                }
+                onMessage("Лента не подтвердила сброс: у эффекта остались свои значения")
+            } catch (ex: CancellationException) {
+                throw ex
+            } catch (ex: Exception) {
+                if (gen == epoch) onMessage(describe(ex))
+            }
+        }
     }
 
     /**
@@ -506,6 +549,9 @@ class DeviceController(
     private companion object {
         /** Пауза между пакетами; прошивка отбрасывает пакеты чаще, чем раз в 50 мс. */
         const val MIN_GAP_MS = 70L
+
+        /** Сколько раз повторяем сброс всех «своих» значений, пока лента не подтвердит. */
+        const val RESET_ATTEMPTS = 3
 
         /** Сколько правил показываем (в прошивке SCHED_RULES = 4). */
         const val MAX_RULES = 8

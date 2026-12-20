@@ -64,6 +64,13 @@ class TwinkClient(private val host: String, private val port: Int = GtProtocol.D
         request(GtProtocol.selectEffect(index), attempts, timeoutMs, GtProtocol::parseEffect)
             ?: throw NoReplyException(host, port)
 
+    /**
+     * Команда сброса «своего» значения выбранного эффекта (4, 8 / 4, 9). Она идемпотентна, поэтому повторяется,
+     * пока лента не ответит параметрами эффекта; возвращает то, что лента подтвердила.
+     */
+    fun resetEffect(packet: ByteArray, attempts: Int = 3, timeoutMs: Int = 700): EffectParams =
+        request(packet, attempts, timeoutMs, GtProtocol::parseEffect) ?: throw NoReplyException(host, port)
+
     /** Общие масштаб и скорость эффектов; null — прошивка без них (или лента не ответила). */
     fun queryGlobalParams(attempts: Int = 2, timeoutMs: Int = 600): GlobalEffectParams? =
         request(GtProtocol.globalParamsQuery(), attempts, timeoutMs, GtProtocol::parseGlobalParams)
