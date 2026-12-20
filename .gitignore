@@ -4,5 +4,6 @@ build/
 local.properties
 .idea/
 .DS_Store
+.kotlin/
 
 project_archive.zip
