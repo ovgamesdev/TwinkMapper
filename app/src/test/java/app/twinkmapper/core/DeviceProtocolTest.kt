@@ -52,6 +52,39 @@ class DeviceProtocolTest {
         assertFalse(GtProtocol.parseDiscoveryReply(gt(1, 77), 4))
     }
 
+    @Test fun scheduleCommands() {
+        assertArrayEquals(gt(5, 0), GtProtocol.scheduleStatusQuery())
+        assertArrayEquals(gt(5, 2, 3), GtProtocol.readRule(3))
+        // старшие байты берутся сдвигами, число — любое правдоподобное время
+        val ep = 1797768000L
+        assertArrayEquals(
+            gt(5, 1, (ep shr 24).toInt() and 0xFF, (ep shr 16).toInt() and 0xFF, (ep shr 8).toInt() and 0xFF, ep.toInt() and 0xFF, 20, 1),
+            GtProtocol.setTime(ep, 300, true),
+        )
+        assertArrayEquals(gt(5, 1, 0, 0, 0, 1, -12, 0), GtProtocol.setTime(1, -180, false))
+        assertArrayEquals(
+            gt(5, 3, 2, 0x1F, 22, 30, 6, 0, 1),
+            GtProtocol.writeRule(2, ScheduleRule(0x1F, 22 * 60 + 30, 6 * 60, true)),
+        )
+        // лишние биты дней отбрасываются
+        assertArrayEquals(gt(5, 3, 0, 0x7F, 0, 0, 0, 0, 0), GtProtocol.writeRule(0, ScheduleRule(0xFF, 0, 0, false)))
+    }
+
+    @Test fun scheduleReplies() {
+        // источник 2 (телефон), 21:34, четверг (3), пояс +5 (20 шагов), 4 правила, версия 1
+        val st = gt(5, 0, 2, 21, 34, 3, 20, 4, 1)
+        assertEquals(ScheduleStatus(2, 21, 34, 3, 300, 4, 1), GtProtocol.parseScheduleStatus(st, st.size))
+        // отрицательный пояс: -3:30 = -14 шагов
+        val neg = gt(5, 0, 1, 0, 5, 6, -14, 4, 1)
+        assertEquals(-210, GtProtocol.parseScheduleStatus(neg, neg.size)!!.tzMinutes)
+        assertNull(GtProtocol.parseScheduleStatus(st, 10))
+        val rule = gt(5, 2, 1, 0x1F, 22, 30, 6, 0, 1)
+        assertEquals(1 to ScheduleRule(0x1F, 22 * 60 + 30, 6 * 60, true), GtProtocol.parseRule(rule, rule.size))
+        // ответы разных подкоманд не путаются
+        assertNull(GtProtocol.parseRule(st, st.size))
+        assertNull(GtProtocol.parseScheduleStatus(rule, rule.size))
+    }
+
     @Test fun effectNames() {
         assertEquals(22, GtEffects.COUNT)
         assertEquals("0. Party_grad", GtEffects.label(0))

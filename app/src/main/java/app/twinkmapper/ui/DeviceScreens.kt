@@ -1,5 +1,6 @@
 package app.twinkmapper.ui
 
+import android.app.TimePickerDialog
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +20,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -31,11 +33,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import app.twinkmapper.DeviceController
 import app.twinkmapper.MainViewModel
+import app.twinkmapper.ScheduleInfo
 import app.twinkmapper.core.GtEffects
 import app.twinkmapper.core.GtProtocol
+import app.twinkmapper.core.ScheduleRule
+import app.twinkmapper.core.ScheduleStatus
+import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
@@ -133,6 +142,75 @@ fun ConfigScreen(vm: MainViewModel) {
             SwitchRow("Автосмена эффектов", c.autoSwitch, d::setAutoSwitch)
             SwitchRow("Случайный порядок", c.random, d::setRandomSwitch)
             SliderRow("Период смены, мин", c.periodMin, 1, 10, d::setSwitchPeriod)
+
+            val sc = d.schedule
+            if (sc != null) {
+                HorizontalDivider()
+                ScheduleSection(d, sc)
+            }
+        }
+    }
+}
+
+private val DAY_LABELS = listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
+
+private fun hhmm(minutes: Int) = String.format(Locale.ROOT, "%02d:%02d", minutes / 60, minutes % 60)
+
+private fun utcLabel(tzMinutes: Int): String {
+    val a = abs(tzMinutes)
+    val sign = if (tzMinutes < 0) "-" else "+"
+    return "UTC$sign${a / 60}" + if (a % 60 != 0) String.format(Locale.ROOT, ":%02d", a % 60) else ""
+}
+
+private fun timeLine(st: ScheduleStatus): String = when (st.timeSource) {
+    0 -> "Время на ленте не задано, расписание не работает"
+    else -> "Время на ленте: ${hhmm(st.hour * 60 + st.minute)} (${if (st.timeSource == 1) "NTP" else "с телефона"}), ${utcLabel(st.tzMinutes)}"
+}
+
+/** Расписание вкл/выкл: время берётся из NTP или с телефона, правила хранятся в ленте. */
+@Composable
+private fun ScheduleSection(d: DeviceController, info: ScheduleInfo) {
+    Text("Расписание вкл/выкл", style = MaterialTheme.typography.titleMedium)
+    Text(timeLine(info.status), style = MaterialTheme.typography.bodyMedium)
+    if (info.status.timeSource == 0) {
+        OutlinedButton(onClick = d::syncTime) { Text("Синхронизировать с телефоном") }
+    }
+    info.rules.forEachIndexed { i, r -> RuleCard(d, i, r) }
+    Text(
+        "Если «выкл» раньше «вкл», правило идёт через полночь и относится к дню начала. " +
+            "Ручное включение и выключение действует до ближайшей смены по расписанию. " +
+            "Время с телефона лента забывает при отключении питания, при следующем подключении приложение задаст его снова.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun RuleCard(d: DeviceController, index: Int, r: ScheduleRule) {
+    val ctx = LocalContext.current
+    fun pick(current: Int, onPicked: (Int) -> Unit) {
+        TimePickerDialog(ctx, { _, h, m -> onPicked(h * 60 + m) }, current / 60, current % 60, true).show()
+    }
+    OutlinedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SwitchRow("Правило ${index + 1}", r.enabled) { d.setRuleEnabled(index, it) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { pick(r.onMin) { d.setRuleOn(index, it) } }) { Text("Вкл ${hhmm(r.onMin)}") }
+                OutlinedButton(onClick = { pick(r.offMin) { d.setRuleOff(index, it) } }) { Text("Выкл ${hhmm(r.offMin)}") }
+            }
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                DAY_LABELS.forEachIndexed { day, label ->
+                    val selected = ((r.days shr day) and 1) == 1
+                    FilterChip(selected = selected, onClick = { d.setRuleDay(index, day, !selected) }, label = { Text(label) })
+                }
+            }
+            if (r.enabled && r.onMin == r.offMin) {
+                Text(
+                    "Время включения и выключения совпадает, правило не сработает",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
         }
     }
 }

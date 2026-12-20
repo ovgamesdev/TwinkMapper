@@ -10,6 +10,8 @@ import app.twinkmapper.core.Discovery
 import app.twinkmapper.core.EffectParams
 import app.twinkmapper.core.GtEffects
 import app.twinkmapper.core.GtProtocol
+import app.twinkmapper.core.ScheduleRule
+import app.twinkmapper.core.ScheduleStatus
 import app.twinkmapper.core.TwinkClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -19,6 +21,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.TimeZone
+
+/** Часы ленты и правила расписания вкл/выкл. */
+data class ScheduleInfo(val status: ScheduleStatus, val rules: List<ScheduleRule>)
 
 /**
  * Управление лентой, как во вкладках «настройки» и «эффекты» оригинального приложения GyverTwink:
@@ -47,6 +53,10 @@ class DeviceController(
     var effectIndex by mutableIntStateOf(0)
         private set
     var effect by mutableStateOf<EffectParams?>(null)
+        private set
+
+    /** null — прошивка без расписания или оно ещё не загружено. */
+    var schedule by mutableStateOf<ScheduleInfo?>(null)
         private set
 
     private val netLock = Mutex()
@@ -91,11 +101,13 @@ class DeviceController(
             val p = port()
             try {
                 config = net { TwinkClient(h, p).queryConfig() }
+                loadSchedule()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 config = null
                 effect = null
+                schedule = null
                 if (searchOnFail) search() else onMessage(describe(e))
             } finally {
                 loading = false
@@ -109,6 +121,7 @@ class DeviceController(
         if (addr.isEmpty()) return
         synchronized(pending) { pending.clear() }
         effect = null
+        schedule = null
         onHost(addr)
         refresh()
     }
@@ -212,6 +225,92 @@ class DeviceController(
         if (config != null) enqueue("next${counter++}", GtProtocol.nextEffect())
     }
 
+    // ---------- расписание вкл/выкл ----------
+
+    /** Часовой пояс телефона в минутах; лента хранит его шагами по 15 минут. */
+    private fun phoneTzMinutes(): Int = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000 / 15 * 15
+
+    /**
+     * Читает состояние и правила. Если у ленты нет времени (нет NTP), отдаёт ей время телефона;
+     * если пояс на ленте отличается от пояса телефона, исправляет его, не трогая часы.
+     */
+    private fun loadSchedule() {
+        scope.launch {
+            val h = host()
+            val p = port()
+            try {
+                val first = net { TwinkClient(h, p).queryScheduleStatus() } ?: run {
+                    schedule = null // прошивка без расписания
+                    return@launch
+                }
+                var st: ScheduleStatus = first
+                val tz = phoneTzMinutes()
+                if (st.timeSource == 0 || st.tzMinutes != tz) {
+                    val setClock = st.timeSource == 0
+                    net { TwinkClient(h, p).send(GtProtocol.setTime(System.currentTimeMillis() / 1000, tz, setClock)) }
+                    st = net { TwinkClient(h, p).queryScheduleStatus() } ?: st
+                }
+                val rules = (0 until st.ruleCount.coerceAtMost(MAX_RULES)).map { i -> net { TwinkClient(h, p).queryRule(i) } }
+                schedule = ScheduleInfo(st, rules)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onMessage(describe(e))
+            }
+        }
+    }
+
+    /** Ставит часы ленты по времени телефона (когда у ленты нет интернета для NTP). */
+    fun syncTime() {
+        val info = schedule ?: return
+        scope.launch {
+            val h = host()
+            val p = port()
+            try {
+                net { TwinkClient(h, p).send(GtProtocol.setTime(System.currentTimeMillis() / 1000, phoneTzMinutes(), true)) }
+                val st = net { TwinkClient(h, p).queryScheduleStatus() }
+                if (st != null) schedule = info.copy(status = st)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onMessage(describe(e))
+            }
+        }
+    }
+
+    fun setRule(index: Int, rule: ScheduleRule) {
+        val info = schedule ?: return
+        if (index !in info.rules.indices) return
+        schedule = info.copy(rules = info.rules.toMutableList().also { it[index] = rule })
+        enqueue("rule$index", GtProtocol.writeRule(index, rule))
+    }
+
+    private fun rule(index: Int): ScheduleRule? = schedule?.rules?.getOrNull(index)
+
+    /** Первое включение пустого правила: каждый день с 18:00 до 23:00. */
+    fun setRuleEnabled(index: Int, on: Boolean) {
+        val r = rule(index) ?: return
+        val base = if (on && r.days == 0) r.copy(days = ScheduleRule.ALL_DAYS, onMin = 18 * 60, offMin = 23 * 60) else r
+        setRule(index, base.copy(enabled = on))
+    }
+
+    fun setRuleOn(index: Int, minutes: Int) {
+        val r = rule(index) ?: return
+        setRule(index, r.copy(onMin = minutes.coerceIn(0, 1439)))
+    }
+
+    fun setRuleOff(index: Int, minutes: Int) {
+        val r = rule(index) ?: return
+        setRule(index, r.copy(offMin = minutes.coerceIn(0, 1439)))
+    }
+
+    /** [day]: 0 — понедельник … 6 — воскресенье. */
+    fun setRuleDay(index: Int, day: Int, on: Boolean) {
+        val r = rule(index) ?: return
+        val bit = 1 shl day.coerceIn(0, 6)
+        setRule(index, r.copy(days = if (on) r.days or bit else r.days and bit.inv()))
+    }
+
     // ---------- эффекты ----------
 
     /** Вкладка эффектов открыта: показываем выбранный эффект на ленте и подтягиваем его параметры. */
@@ -260,5 +359,8 @@ class DeviceController(
     private companion object {
         /** Пауза между пакетами; прошивка отбрасывает пакеты чаще, чем раз в 50 мс. */
         const val MIN_GAP_MS = 70L
+
+        /** Сколько правил показываем (в прошивке SCHED_RULES = 4). */
+        const val MAX_RULES = 8
     }
 }

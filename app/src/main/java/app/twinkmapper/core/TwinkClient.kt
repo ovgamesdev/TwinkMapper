@@ -57,6 +57,16 @@ class TwinkClient(private val host: String, private val port: Int = GtProtocol.D
         request(GtProtocol.selectEffect(index), attempts, timeoutMs, GtProtocol::parseEffect)
             ?: throw NoReplyException(host, port)
 
+    /** Состояние расписания; null — прошивка без расписания (или лента не ответила). */
+    fun queryScheduleStatus(attempts: Int = 2, timeoutMs: Int = 600): ScheduleStatus? =
+        request(GtProtocol.scheduleStatusQuery(), attempts, timeoutMs, GtProtocol::parseScheduleStatus)
+
+    /** Правило расписания по номеру. */
+    fun queryRule(index: Int, attempts: Int = 3, timeoutMs: Int = 700): ScheduleRule =
+        request(GtProtocol.readRule(index), attempts, timeoutMs) { b, n ->
+            GtProtocol.parseRule(b, n)?.takeIf { it.first == index }?.second
+        } ?: throw NoReplyException(host, port)
+
     /** Отправляет одну команду без ожидания ответа. */
     fun send(packet: ByteArray) {
         val addr = InetAddress.getByName(host)

@@ -83,6 +83,51 @@ object GtProtocol {
     fun setScale(v: Int) = pkt(4, 2, v.coerceIn(0, 255))
     fun setSpeed(v: Int) = pkt(4, 3, v.coerceIn(0, 255))
 
+    // ---------- время и расписание вкл/выкл (parsing.ino, группа команд 5) ----------
+
+    /** Состояние расписания; прошивка без расписания на эту команду не отвечает. */
+    fun scheduleStatusQuery() = pkt(5, 0)
+
+    /**
+     * Время по UTC (секунды Unix) и часовой пояс телефона. Пояс хранится в ленте шагами по 15 минут.
+     * [setClock] = false: обновить только пояс, часы ленты (например, идущие по NTP) не трогать.
+     */
+    fun setTime(epochSec: Long, tzMinutes: Int, setClock: Boolean) = pkt(
+        5, 1,
+        (epochSec ushr 24).toInt() and 0xFF, (epochSec ushr 16).toInt() and 0xFF,
+        (epochSec ushr 8).toInt() and 0xFF, epochSec.toInt() and 0xFF,
+        tzMinutes / 15, if (setClock) 1 else 0,
+    )
+
+    fun readRule(index: Int) = pkt(5, 2, index)
+
+    fun writeRule(index: Int, r: ScheduleRule) = pkt(
+        5, 3, index, r.days and ScheduleRule.ALL_DAYS,
+        r.onMin / 60, r.onMin % 60, r.offMin / 60, r.offMin % 60, if (r.enabled) 1 else 0,
+    )
+
+    fun parseScheduleStatus(reply: ByteArray, len: Int): ScheduleStatus? {
+        if (!isReply(reply, len, 5, 11) || reply[3].toInt() != 0) return null
+        fun u(i: Int) = reply[i].toInt() and 0xFF
+        return ScheduleStatus(
+            timeSource = u(4), hour = u(5), minute = u(6), weekday = u(7),
+            tzMinutes = reply[8].toInt() * 15, // знаковый байт
+            ruleCount = u(9), version = u(10),
+        )
+    }
+
+    /** Ответ на [readRule]: номер правила и само правило. */
+    fun parseRule(reply: ByteArray, len: Int): Pair<Int, ScheduleRule>? {
+        if (!isReply(reply, len, 5, 11) || reply[3].toInt() != 2) return null
+        fun u(i: Int) = reply[i].toInt() and 0xFF
+        return u(4) to ScheduleRule(
+            days = u(5) and ScheduleRule.ALL_DAYS,
+            onMin = u(6) * 60 + u(7),
+            offMin = u(8) * 60 + u(9),
+            enabled = u(10) != 0,
+        )
+    }
+
     private fun isReply(b: ByteArray, len: Int, type: Int, minLen: Int): Boolean =
         len >= minLen && b[0] == 'G'.code.toByte() && b[1] == 'T'.code.toByte() && b[2].toInt() == type
 
@@ -148,3 +193,23 @@ object GtEffects {
 
     fun label(index: Int): String = "$index. ${names[index.coerceIn(0, names.lastIndex)]}"
 }
+
+/** Правило расписания: лента включается в [onMin] и выключается в [offMin] (минуты от полуночи). */
+data class ScheduleRule(val days: Int, val onMin: Int, val offMin: Int, val enabled: Boolean) {
+    companion object {
+        /** Дни недели в битах: бит 0 — понедельник … бит 6 — воскресенье. */
+        const val ALL_DAYS = 0x7F
+    }
+}
+
+/** Часы ленты и параметры расписания. [timeSource]: 0 — времени нет, 1 — NTP, 2 — с телефона. */
+data class ScheduleStatus(
+    val timeSource: Int,
+    val hour: Int,
+    val minute: Int,
+    /** 0 — понедельник … 6 — воскресенье. */
+    val weekday: Int,
+    val tzMinutes: Int,
+    val ruleCount: Int,
+    val version: Int,
+)
