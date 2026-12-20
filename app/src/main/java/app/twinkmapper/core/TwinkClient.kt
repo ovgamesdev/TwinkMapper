@@ -47,6 +47,13 @@ class TwinkClient(private val host: String, private val port: Int = GtProtocol.D
         request(GtProtocol.requestSettings(), attempts, timeoutMs, GtProtocol::parseLedCount)
             ?: throw NoReplyException(host, port)
 
+    /**
+     * Кто это: номер чипа и возможности прошивки (см. [GtProtocol.parseIdentity]); null — не ответила.
+     * Лента отвечает с задержкой (последний октет IP × 2 мс, до полусекунды), поэтому тайм-аут больше.
+     */
+    fun queryIdentity(attempts: Int = 2, timeoutMs: Int = 1000): Identity? =
+        request(GtProtocol.discover(), attempts, timeoutMs, GtProtocol::parseIdentity)
+
     /** Все настройки ленты. */
     fun queryConfig(attempts: Int = 3, timeoutMs: Int = 700): DeviceConfig =
         request(GtProtocol.requestSettings(), attempts, timeoutMs, GtProtocol::parseConfig)

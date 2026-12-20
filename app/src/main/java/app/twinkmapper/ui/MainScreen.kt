@@ -73,16 +73,18 @@ fun MainScreen(vm: MainViewModel) {
         }
     }
 
-    val n = vm.settings.ledCount
+    val n = vm.ledCount
     val path = remember(vm.anchors, n) { LedMapper.interpolate(vm.anchors, n) }
 
     if (vm.scanScreenOpen) {
         ScanScreen(vm)
+    } else if (vm.active == null) {
+        NoStripScreen(vm)
     } else {
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text("Карта светодиодов") },
+                    title = { Text(vm.active?.name?.let { "Карта: $it" } ?: "Карта светодиодов") },
                     actions = {
                         TextButton(onClick = startScan, enabled = !vm.scanChecking && !vm.processing && !vm.sending) { Text("Скан") }
                         TextButton(onClick = { if (vm.anchors.isEmpty()) openPicker() else confirmOpen = true }) { Text("Фото") }
@@ -93,6 +95,7 @@ fun MainScreen(vm: MainViewModel) {
             snackbarHost = { SnackbarHost(snackbar) },
         ) { padding ->
             Column(Modifier.padding(padding).fillMaxSize()) {
+                StripBar(vm, Modifier.padding(horizontal = 12.dp))
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     if (vm.image == null) {
                         Column(
@@ -127,14 +130,14 @@ fun MainScreen(vm: MainViewModel) {
 
     if (confirmOpen) {
         ConfirmDialog(
-            text = "Новое фото сбросит расставленные точки. Продолжить?",
+            text = "Новое фото сбросит расставленные точки ленты «${vm.active?.name}». Продолжить?",
             onYes = { confirmOpen = false; openPicker() },
             onDismiss = { confirmOpen = false },
         )
     }
     if (confirmScan) {
         ConfirmDialog(
-            text = "Новый скан заменит расставленные точки и фото. Продолжить?",
+            text = "Новый скан заменит расставленные точки и фото ленты «${vm.active?.name}». Продолжить?",
             onYes = { confirmScan = false; vm.startScanFlow() },
             onDismiss = { confirmScan = false },
         )
@@ -142,18 +145,35 @@ fun MainScreen(vm: MainViewModel) {
     if (showSettings) {
         SettingsDialog(
             settings = vm.settings,
-            onQuery = { host, port, onResult -> vm.queryLedCount(host, port, onResult) },
             onSave = { vm.updateSettings(it); showSettings = false },
             onDismiss = { showSettings = false },
         )
     }
 }
 
+/** Лент ещё нет: карту строить не для чего. Ленты ищутся и выбираются на вкладке «Лента». */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NoStripScreen(vm: MainViewModel) {
+    Scaffold(topBar = { TopAppBar(title = { Text("Карта светодиодов") }) }) { padding ->
+        Column(
+            Modifier.padding(padding).fillMaxSize().padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        ) {
+            Text("У каждой ленты своя карта. Сначала найдите ленту в сети.", textAlign = TextAlign.Center)
+            Button(onClick = vm.device::search, enabled = !vm.device.searching) { Text("Найти ленты") }
+        }
+    }
+}
+
 @Composable
 private fun BottomPanel(vm: MainViewModel, onScan: () -> Unit) {
     val s = vm.settings
-    val n = s.ledCount
-    val complete = LedMapper.coversStrip(vm.anchors, n, s.skipFirst)
+    val strip = vm.active ?: return
+    val n = strip.ledCount
+    val skipFirst = strip.skipFirst
+    val complete = LedMapper.coversStrip(vm.anchors, n, skipFirst)
     val placed = vm.anchors.count { it.led in 0 until n }
     var confirmClear by remember { mutableStateOf(false) }
     val busy = vm.sending || vm.processing || vm.scanChecking
@@ -183,11 +203,11 @@ private fun BottomPanel(vm: MainViewModel, onScan: () -> Unit) {
             }
 
             val hint = when {
-                complete && s.skipFirst -> "Точек: $placed, светодиодов: $n. Первый светодиод отключён, точка №0 не нужна."
+                complete && skipFirst -> "Точек: $placed, светодиодов: $n. Первый светодиод отключён, точка №0 не нужна."
                 complete -> "Точек: $placed, светодиодов: $n. Между точками — линейно."
                 else -> {
                     val need = buildList {
-                        if (!s.skipFirst && vm.anchors.none { it.led == 0 }) add("№0")
+                        if (!skipFirst && vm.anchors.none { it.led == 0 }) add("№0")
                         if (vm.anchors.none { it.led == n - 1 }) add("№${n - 1}")
                     }.joinToString(" и ")
                     "Точек: $placed из $n. Нужна точка для $need."
@@ -199,9 +219,14 @@ private fun BottomPanel(vm: MainViewModel, onScan: () -> Unit) {
                 color = if (complete) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
             )
 
-            if (!s.skipFirst && vm.anchors.isNotEmpty() && vm.anchors.none { it.led == 0 }) {
-                OutlinedButton(onClick = { vm.setSkipFirst(true) }, enabled = !busy) {
-                    Text("Первый светодиод отключён: пропустить №0")
+            // Новая прошивка сама сообщает, отключён ли первый светодиод. Отметка вручную нужна только для старой.
+            if (!strip.skipFirstFromFirmware) {
+                if (!skipFirst && vm.anchors.isNotEmpty() && vm.anchors.none { it.led == 0 }) {
+                    OutlinedButton(onClick = { vm.setSkipFirst(true) }, enabled = !busy) {
+                        Text("Первый светодиод отключён: пропустить №0")
+                    }
+                } else if (strip.manualSkipFirst) {
+                    TextButton(onClick = { vm.setSkipFirst(false) }, enabled = !busy) { Text("Вернуть точку №0") }
                 }
             }
 
@@ -253,7 +278,14 @@ private fun BottomPanel(vm: MainViewModel, onScan: () -> Unit) {
                 OutlinedButton(onClick = vm::cancelSend, modifier = Modifier.fillMaxWidth()) { Text("Остановить") }
             } else {
                 Button(onClick = vm::send, enabled = complete && vm.image != null, modifier = Modifier.fillMaxWidth()) {
-                    Text("Отправить на ленту (${s.host})")
+                    Text(if (vm.mapSent) "Отправить ещё раз: ${strip.name} (${strip.host})" else "Отправить на ленту: ${strip.name} (${strip.host})")
+                }
+                if (vm.mapSent) {
+                    Text(
+                        "Эта карта уже записана в ленту и после этого не менялась.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }
@@ -278,34 +310,28 @@ private fun ConfirmDialog(text: String, onYes: () -> Unit, onDismiss: () -> Unit
     )
 }
 
+/**
+ * Настройки карты. Всё, что зависит от ленты (адрес, число светодиодов, «первый отключён»), здесь убрано:
+ * ленты выбираются на вкладке «Лента», число светодиодов и первый светодиод приложение берёт с прошивки.
+ */
 @Composable
 private fun SettingsDialog(
     settings: Settings,
-    onQuery: (host: String, port: Int, onResult: (Int) -> Unit) -> Unit,
     onSave: (Settings) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var host by remember { mutableStateOf(settings.host) }
-    var port by remember { mutableStateOf(settings.port.toString()) }
-    var count by remember { mutableStateOf(settings.ledCount.toString()) }
     var interval by remember { mutableStateOf(settings.intervalMs.toString()) }
     var flipY by remember { mutableStateOf(settings.flipY) }
     var scanSlot by remember { mutableStateOf(settings.scanSlotMs.toString()) }
     var scanBri by remember { mutableStateOf(settings.scanBri.toString()) }
-    var skipFirst by remember { mutableStateOf(settings.skipFirst) }
     val number = KeyboardOptions(keyboardType = KeyboardType.Number)
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Настройки") },
+        title = { Text("Настройки карты") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(host, { host = it }, label = { Text("IP ленты") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(port, { port = it.filter(Char::isDigit) }, label = { Text("UDP-порт") }, singleLine = true, keyboardOptions = number, modifier = Modifier.fillMaxWidth())
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(count, { count = it.filter(Char::isDigit) }, label = { Text("Светодиодов") }, singleLine = true, keyboardOptions = number, modifier = Modifier.weight(1f))
-                    OutlinedButton(onClick = { onQuery(host, port.toIntOrNull() ?: settings.port) { count = it.toString() } }) { Text("С ленты") }
-                }
+                Text("Общие для всех лент", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedTextField(interval, { interval = it.filter(Char::isDigit) }, label = { Text("Пауза между пакетами, мс (60–1000)") }, singleLine = true, keyboardOptions = number, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(scanSlot, { scanSlot = it.filter(Char::isDigit) }, label = { Text("Слот скана, мс (40–250)") }, singleLine = true, keyboardOptions = number, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(scanBri, { scanBri = it.filter(Char::isDigit) }, label = { Text("Яркость при скане (1–255)") }, singleLine = true, keyboardOptions = number, modifier = Modifier.fillMaxWidth())
@@ -313,24 +339,16 @@ private fun SettingsDialog(
                     Text("Верх фото = большой Y", Modifier.weight(1f))
                     Switch(checked = flipY, onCheckedChange = { flipY = it })
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Первый светодиод отключён (точка №0 не нужна)", Modifier.weight(1f))
-                    Switch(checked = skipFirst, onCheckedChange = { skipFirst = it })
-                }
             }
         },
         confirmButton = {
             TextButton(onClick = {
                 onSave(
                     settings.copy(
-                        host = host,
-                        port = port.toIntOrNull() ?: settings.port,
-                        ledCount = count.toIntOrNull() ?: settings.ledCount,
                         intervalMs = interval.toIntOrNull() ?: settings.intervalMs,
                         flipY = flipY,
                         scanSlotMs = scanSlot.toIntOrNull() ?: settings.scanSlotMs,
                         scanBri = scanBri.toIntOrNull() ?: settings.scanBri,
-                        skipFirst = skipFirst,
                     ),
                 )
             }) { Text("Сохранить") }

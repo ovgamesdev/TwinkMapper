@@ -48,6 +48,7 @@ import app.twinkmapper.core.GtEffects
 import app.twinkmapper.core.GtProtocol
 import app.twinkmapper.core.ScheduleRule
 import app.twinkmapper.core.ScheduleStatus
+import app.twinkmapper.core.Strip
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -75,14 +76,15 @@ private fun SliderRow(label: String, value: Int, min: Int, max: Int, onChange: (
     }
 }
 
-/** Вкладка «Лента»: подключение и общие настройки (оригинальная вкладка с гаечным ключом). */
+/** Вкладка «Лента»: список лент (у каждой своя карта) и общие настройки выбранной ленты. */
 @Composable
 fun ConfigScreen(vm: MainViewModel) {
     val d = vm.device
-    val s = vm.settings
     LaunchedEffect(Unit) { d.autoConnect() }
-    var ip by remember(s.host) { mutableStateOf(s.host) }
-    val busy = d.searching || d.loading
+    var ip by remember { mutableStateOf("") }
+    var renaming by remember { mutableStateOf<Strip?>(null) }
+    var removing by remember { mutableStateOf<Strip?>(null) }
+    val busy = d.searching || d.loading || vm.adding
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -90,23 +92,37 @@ fun ConfigScreen(vm: MainViewModel) {
     ) {
         Text("GyverTwink", style = MaterialTheme.typography.headlineSmall)
 
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                ip, { ip = it.trim() },
-                label = { Text("IP ленты") }, singleLine = true, modifier = Modifier.weight(1f),
+        if (vm.strips.isEmpty()) {
+            Text(
+                "Лент пока нет. Нажмите «Найти ленты» или введите IP ленты.",
+                style = MaterialTheme.typography.bodyMedium,
             )
-            OutlinedButton(onClick = { d.select(ip) }, enabled = !busy && ip.isNotBlank()) { Text("Подключить") }
+        }
+        vm.strips.forEach { st ->
+            StripCard(
+                strip = st,
+                selected = st.id == vm.activeId,
+                connected = d.config != null,
+                summary = vm.summaries[st.id],
+                enabled = !vm.busy,
+                onSelect = { vm.selectStrip(st.id) },
+                onRename = { renaming = st },
+                onRemove = { removing = st },
+            )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = d::search, enabled = !busy) { Text("Найти ленты") }
-            OutlinedButton(onClick = d::refresh, enabled = !busy) { Text("Обновить") }
+            OutlinedButton(onClick = d::refresh, enabled = !busy && vm.active != null) { Text("Обновить") }
         }
-        if (d.devices.isNotEmpty()) {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                d.devices.forEach { dev ->
-                    FilterChip(selected = dev == s.host, onClick = { d.select(dev) }, label = { Text(dev) })
-                }
-            }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                ip, { ip = it.trim() },
+                label = { Text("Добавить по IP") }, singleLine = true, modifier = Modifier.weight(1f),
+            )
+            OutlinedButton(
+                onClick = { vm.addStripByIp(ip); ip = "" },
+                enabled = !busy && ip.isNotBlank(),
+            ) { Text("Добавить") }
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
 
@@ -114,7 +130,7 @@ fun ConfigScreen(vm: MainViewModel) {
         if (c == null) {
             if (!busy) {
                 Text(
-                    "Нет связи с лентой. Найдите ленту в сети или введите её IP.",
+                    if (vm.active == null) "Выберите ленту или найдите её в сети." else "Нет связи с лентой «${vm.active?.name}». Проверьте питание и Wi-Fi или найдите ленты заново.",
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -154,6 +170,12 @@ fun ConfigScreen(vm: MainViewModel) {
                 ScheduleSection(d, sc)
             }
         }
+    }
+    renaming?.let { st ->
+        RenameStripDialog(st, onSave = { vm.renameStrip(st.id, it); renaming = null }, onDismiss = { renaming = null })
+    }
+    removing?.let { st ->
+        RemoveStripDialog(st, onYes = { vm.removeStrip(st.id); removing = null }, onDismiss = { removing = null })
     }
 }
 
@@ -241,6 +263,7 @@ fun EffectsScreen(vm: MainViewModel) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Эффекты", style = MaterialTheme.typography.headlineSmall)
+        StripBar(vm)
         if (!connected) {
             Text(
                 "Нет связи с лентой. Подключитесь на вкладке «Лента».",

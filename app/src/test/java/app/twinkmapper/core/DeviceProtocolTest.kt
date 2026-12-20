@@ -56,6 +56,27 @@ class DeviceProtocolTest {
         assertFalse(GtProtocol.parseDiscoveryReply(gt(1, 77), 4))
     }
 
+    @Test fun identityReply() {
+        // старая прошивка: только последний октет IP, остальное неизвестно
+        val old = GtProtocol.parseIdentity(gt(0, 77), 4)!!
+        assertEquals(Identity(77, null, null), old)
+        assertNull(old.disableFirst)
+
+        // новая: октет, номер чипа (4 байта, старший первым) и возможности
+        val r = gt(0, 77, 0x00, 0x12, 0xAB, 0xCD, 1)
+        val id = GtProtocol.parseIdentity(r, r.size)!!
+        assertEquals(0x0012ABCDL, id.chipId)
+        assertEquals(true, id.disableFirst)
+
+        val r2 = gt(0, 5, 0xFF, 0xFF, 0xFF, 0xFF, 0)
+        val id2 = GtProtocol.parseIdentity(r2, r2.size)!!
+        assertEquals(0xFFFFFFFFL, id2.chipId) // без знакового переполнения
+        assertEquals(false, id2.disableFirst)
+
+        assertNull(GtProtocol.parseIdentity(gt(1, 77), 4))
+        assertNull(GtProtocol.parseIdentity(gt(0), 3))
+    }
+
     @Test fun scheduleCommands() {
         assertArrayEquals(gt(5, 0), GtProtocol.scheduleStatusQuery())
         assertArrayEquals(gt(5, 2, 3), GtProtocol.readRule(3))

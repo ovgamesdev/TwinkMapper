@@ -125,7 +125,8 @@ fun ScanScreen(vm: MainViewModel) {
                                 busy = true
                                 try {
                                     val s = vm.settings
-                                    val cap = capture.capture(s.ledCount, s.scanSlotMs, s.scanBri, TwinkClient(s.host, s.port)) { stage = it }
+                                    val strip = vm.active ?: error("Лента не выбрана")
+                                    val cap = capture.capture(strip.ledCount, s.scanSlotMs, s.scanBri, TwinkClient(strip.host, strip.port)) { stage = it }
                                     vm.finishScan(cap.frames, cap.rotationDeg)
                                     vm.closeScanScreen()
                                 } catch (e: CancellationException) {

@@ -134,6 +134,22 @@ object GtProtocol {
     /** Это ответ на [discover]. IP ленты берётся из адреса отправителя датаграммы. */
     fun parseDiscoveryReply(reply: ByteArray, len: Int): Boolean = isReply(reply, len, 0, 4)
 
+    /** Бит возможностей прошивки: первый светодиод (№0) всегда выключен (LED_DISABLE_FIRST). */
+    const val CAP_DISABLE_FIRST = 1
+
+    /**
+     * Ответ на [discover] целиком: кроме последнего октета IP новая прошивка сообщает номер чипа
+     * (по нему ленту узнают после смены IP) и возможности ([CAP_DISABLE_FIRST]).
+     * Старая прошивка присылает только октет: [Identity.chipId] и [Identity.caps] тогда null.
+     */
+    fun parseIdentity(reply: ByteArray, len: Int): Identity? {
+        if (!parseDiscoveryReply(reply, len)) return null
+        fun u(i: Int) = reply[i].toInt() and 0xFF
+        val chip = if (len >= 9) (u(4).toLong() shl 24) or (u(5).toLong() shl 16) or (u(6).toLong() shl 8) or u(7).toLong() else null
+        val caps = if (len >= 9) u(8) else null
+        return Identity(lastOctet = u(3), chipId = chip, caps = caps)
+    }
+
     /** Полный ответ на [requestSettings] (11 байт данных, parsing.ino, case 1; прошивка без 11-го байта шлёт 10). */
     fun parseConfig(reply: ByteArray, len: Int): DeviceConfig? {
         if (!isReply(reply, len, 1, 12)) return null
@@ -184,6 +200,12 @@ data class DeviceConfig(
     /** Эффект, который сейчас показывает лента; null — старая прошивка его не сообщает. */
     val currentEffect: Int? = null,
 )
+
+/** Кто отвечает на поиск: см. [GtProtocol.parseIdentity]. */
+data class Identity(val lastOctet: Int, val chipId: Long?, val caps: Int?) {
+    /** true/false — прошивка сообщила, отключён ли первый светодиод; null — старая прошивка, неизвестно. */
+    val disableFirst: Boolean? get() = caps?.let { (it and GtProtocol.CAP_DISABLE_FIRST) != 0 }
+}
 
 /** Параметры одного эффекта. */
 data class EffectParams(val favorite: Boolean, val scale: Int, val speed: Int)

@@ -8,6 +8,9 @@ import java.net.NetworkInterface
 import java.net.SocketTimeoutException
 import java.util.Collections
 
+/** Найденная в сети лента: IP и то, что она о себе сообщила (старая прошивка — только октет, поэтому [identity] может быть неполным). */
+data class Found(val ip: String, val identity: Identity)
+
 /** Поиск лент в локальной сети: широковещательный запрос, как в оригинальном приложении. Блокирующий. */
 object Discovery {
 
@@ -30,10 +33,10 @@ object Discovery {
     /**
      * Рассылает запрос и собирает ответы [timeoutMs] мс. Лента отвечает с задержкой (последний октет IP × 2 мс,
      * до полусекунды), чтобы ответы не сталкивались, поэтому меньше 1 с ждать нельзя.
-     * Возвращает IP-адреса лент, отсортированные по адресу.
+     * Возвращает найденные ленты, отсортированные по IP.
      */
-    fun search(port: Int = GtProtocol.DEFAULT_PORT, timeoutMs: Int = 1200): List<String> {
-        val found = LinkedHashMap<String, InetAddress>()
+    fun search(port: Int = GtProtocol.DEFAULT_PORT, timeoutMs: Int = 1200): List<Found> {
+        val found = LinkedHashMap<String, Identity>()
         DatagramSocket().use { s ->
             s.broadcast = true
             val req = GtProtocol.discover()
@@ -56,11 +59,12 @@ object Discovery {
                 } catch (e: SocketTimeoutException) {
                     break
                 }
-                if (GtProtocol.parseDiscoveryReply(buf, p.length)) {
-                    p.address?.hostAddress?.let { found[it] = p.address }
-                }
+                val id = GtProtocol.parseIdentity(buf, p.length)
+                val ip = p.address?.hostAddress
+                if (id != null && ip != null) found[ip] = id
             }
         }
-        return found.keys.sortedWith(compareBy { ip -> ip.split('.').map { it.toIntOrNull() ?: 0 }.fold(0L) { acc, v -> acc * 256 + v } })
+        return found.map { Found(it.key, it.value) }
+            .sortedWith(compareBy { f -> f.ip.split('.').map { it.toIntOrNull() ?: 0 }.fold(0L) { acc, v -> acc * 256 + v } })
     }
 }

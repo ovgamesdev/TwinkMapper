@@ -15,14 +15,20 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.twinkmapper.core.Anchor
+import app.twinkmapper.core.Found
 import app.twinkmapper.core.GtProtocol
+import app.twinkmapper.core.Identity
 import app.twinkmapper.core.LedMapper
+import app.twinkmapper.core.MapSummary
 import app.twinkmapper.core.Roi
 import app.twinkmapper.core.ScanFrames
 import app.twinkmapper.core.ScanOutcome
 import app.twinkmapper.core.ScanPipeline
+import app.twinkmapper.core.Strip
+import app.twinkmapper.core.StripBook
 import app.twinkmapper.core.TwinkClient
 import app.twinkmapper.data.Prefs
+import app.twinkmapper.data.Project
 import app.twinkmapper.data.Settings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -37,10 +43,37 @@ import kotlin.math.roundToInt
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
-    private val prefs = Prefs(app)
+    private val prefs = Prefs(app).also { it.migrateLegacy() }
 
+    /** Общие настройки (одинаковы для всех лент). */
     var settings by mutableStateOf(prefs.loadSettings())
         private set
+
+    /** Сохранённые ленты; у каждой своя карта светодиодов. */
+    var strips by mutableStateOf(prefs.loadStrips())
+        private set
+
+    /** Активная лента: её показывают все вкладки, на неё уходят команды и карта. null — лент ещё нет. */
+    var activeId by mutableStateOf(prefs.activeId?.takeIf { id -> strips.any { it.id == id } } ?: strips.firstOrNull()?.id)
+        private set
+    val active: Strip? get() = strips.firstOrNull { it.id == activeId }
+
+    /** Число светодиодов, «первый отключён» и адрес активной ленты; число и признак берутся с прошивки. */
+    val ledCount: Int get() = active?.ledCount ?: 0
+    val skipFirst: Boolean get() = active?.skipFirst ?: false
+
+    /** Состояние карты каждой ленты для списка лент. */
+    var summaries by mutableStateOf<Map<String, MapSummary>>(emptyMap())
+        private set
+
+    /** Карта активной ленты отправлена на ленту и после этого не менялась. */
+    var mapSent by mutableStateOf(false)
+        private set
+
+    /** Идёт добавление ленты по IP. */
+    var adding by mutableStateOf(false)
+        private set
+
     var image by mutableStateOf<ImageBitmap?>(null)
         private set
 
@@ -63,10 +96,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Управление лентой: поиск, настройки, эффекты (вкладки «Лента» и «Эффекты»). */
     val device = DeviceController(
         scope = viewModelScope,
-        host = { settings.host },
-        port = { settings.port },
-        onHost = { if (it != settings.host) updateSettings(settings.copy(host = it)) },
-        onLedCount = { if (it != settings.ledCount) updateSettings(settings.copy(ledCount = it)) },
+        host = { active?.host.orEmpty() },
+        port = { active?.port ?: GtProtocol.DEFAULT_PORT },
+        onFound = { onFound(it) },
+        onIdentity = { onIdentity(it) },
+        onLedCount = { onLedCount(it) },
         onMessage = { message = it },
     )
 
@@ -92,26 +126,228 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private var imageUri: Uri? = null
     private var sendJob: Job? = null
+    private var projectJob: Job? = null
+
+    /** Карта активной ленты загружена; пока фото декодируется, сохранять нельзя: пустое состояние затёрло бы сохранённую карту. */
+    private var projectReady = false
+
+    /** Нельзя менять ленту: идёт отправка, скан или расшифровка. */
+    val busy: Boolean get() = sending || processing || scanChecking || scanScreenOpen
 
     init {
-        prefs.loadProject()?.let { p ->
-            viewModelScope.launch {
-                val uri = Uri.parse(p.uri)
-                val bmp = try {
-                    withContext(Dispatchers.IO) { decode(uri) }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    null
-                }
-                if (bmp != null) {
-                    image = bmp
-                    imageUri = uri
-                    anchors = p.anchors
-                    nextLed = p.nextLed
-                }
+        refreshSummaries()
+        loadProjectOf(activeId)
+    }
+
+    // ---------- ленты ----------
+
+    private fun setStrips(list: List<Strip>) {
+        strips = list
+        prefs.saveStrips(list)
+    }
+
+    private fun updateStrip(id: String, f: (Strip) -> Strip) = setStrips(strips.map { if (it.id == id) f(it) else it })
+
+    /** Делает ленту [id] активной: сохранённая карта прежней уже на диске, карта новой загружается, состояние контроллера сбрасывается. */
+    private fun activate(id: String?) {
+        activeId = id
+        prefs.activeId = id
+        device.reset()
+        loadProjectOf(id)
+    }
+
+    /** Выбор ленты в списке: переключает карту и подключается к ленте. */
+    fun selectStrip(id: String) {
+        if (id == activeId || strips.none { it.id == id }) return
+        if (busy) {
+            message = "Дождитесь окончания отправки или скана, потом переключайте ленту"
+            return
+        }
+        activate(id)
+        device.refresh()
+    }
+
+    fun renameStrip(id: String, raw: String) {
+        val cur = strips.firstOrNull { it.id == id } ?: return
+        updateStrip(id) { it.copy(name = StripBook.cleanName(raw, cur.name)) }
+    }
+
+    /** Убирает ленту из списка вместе с её картой (сама лента не меняется). */
+    fun removeStrip(id: String) {
+        if (id == activeId && busy) {
+            message = "Дождитесь окончания отправки или скана"
+            return
+        }
+        val next = StripBook.pickAfterRemove(strips, id)
+        val project = prefs.loadProject(id)
+        val wasActive = id == activeId
+        setStrips(strips.filter { it.id != id })
+        prefs.saveProject(id, null)
+        project?.let { deleteScanFile(it.uri) }
+        summaries = summaries - id
+        if (wasActive) {
+            activate(next)
+            if (next != null) device.refresh()
+        }
+    }
+
+    /** Добавление ленты по IP (когда поиск её не видит, например другая подсеть). Число светодиодов берётся с ленты. */
+    fun addStripByIp(raw: String) {
+        val ip = raw.trim()
+        if (ip.isEmpty() || adding) return
+        viewModelScope.launch {
+            adding = true
+            try {
+                val (cfg, id) = device.probe(ip, GtProtocol.DEFAULT_PORT)
+                val r = StripBook.upsert(strips, ip, id)
+                applyUpsert(r)
+                updateStrip(r.id) { it.copy(ledCount = cfg.ledCount.coerceIn(1, GtProtocol.MAX_LEDS)) }
+                val name = strips.first { it.id == r.id }.name
+                if (r.id != activeId) activate(r.id)
+                device.refresh()
+                message = if (r.added) "Лента добавлена: $name" else "Такая лента уже есть: $name"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message = describe(e, ip, GtProtocol.DEFAULT_PORT)
+            } finally {
+                adding = false
             }
         }
+    }
+
+    /** Применяет результат [StripBook.upsert]: сохраняет список и переносит карту, если лента сменила id. */
+    private fun applyUpsert(r: StripBook.Upsert) {
+        setStrips(r.strips)
+        r.rekeyedFrom?.let { old ->
+            prefs.moveProject(old, r.id)
+            summaries = summaries.mapKeys { if (it.key == old) r.id else it.key }
+            if (activeId == old) {
+                activeId = r.id
+                prefs.activeId = r.id
+            }
+        }
+    }
+
+    /** Поиск нашёл ленты: добавляем новые, обновляем IP известных. Если активной ленты не было, берём первую найденную. */
+    private fun onFound(found: List<Found>) {
+        val before = strips.size
+        found.forEach { applyUpsert(StripBook.upsert(strips, it.ip, it.identity)) }
+        val added = strips.size - before
+        if (active == null) {
+            val f = found.first()
+            activate(StripBook.idOf(f.identity, f.ip)) // подключение к ней запустит сам поиск
+        }
+        val a = active
+        val activeSeen = a != null && found.any { StripBook.idOf(it.identity, it.ip) == a.id }
+        message = when {
+            added > 0 -> "Найдено лент: ${found.size}, новых: $added"
+            a != null && !activeSeen -> "Лента «${a.name}» не ответила на поиск"
+            else -> null
+        } ?: message
+    }
+
+    /** Активная лента назвала себя: сверяем, что по этому адресу та самая лента, и берём с прошивки «первый отключён». */
+    private fun onIdentity(id: Identity) {
+        val a = active ?: return
+        if (a.hasChipId && id.chipId == null) return // прошивку откатили на старую: ленту уже знаем, дубликат не заводим
+        if (a.hasChipId && StripBook.idOf(id, a.host) != a.id) {
+            message = "По адресу ${a.host} отвечает другая лента, не «${a.name}». Нажмите «Найти ленты»"
+            device.reset()
+            return
+        }
+        applyUpsert(StripBook.upsert(strips, a.host, id, a.port))
+        if (skipFirst && nextLed == 0 && ledCount > 1 && anchors.none { it.led == 0 }) nextLed = 1
+        persist(changed = false)
+    }
+
+    /** Число светодиодов активной ленты с прошивки. Если оно изменилось, готовая карта могла устареть. */
+    private fun onLedCount(n: Int, warn: Boolean = true) {
+        val a = active ?: return
+        val v = n.coerceIn(1, GtProtocol.MAX_LEDS)
+        if (v == a.ledCount) return
+        val hadMap = anchors.isNotEmpty()
+        updateStrip(a.id) { it.copy(ledCount = v) }
+        nextLed = min(nextLed, v)
+        if (skipFirst && v > 1 && nextLed == 0) nextLed = 1
+        persist(changed = hadMap)
+        if (warn && hadMap) message = "На ленте «${a.name}» теперь $v светодиодов (было ${a.ledCount}). Проверьте карту и отправьте заново"
+    }
+
+    /** Старая прошивка не сообщает, отключён ли первый светодиод; тогда это отмечается вручную. */
+    fun setSkipFirst(skip: Boolean) {
+        val a = active ?: return
+        if (a.skipFirstFromFirmware) return
+        updateStrip(a.id) { it.copy(manualSkipFirst = skip) }
+        if (skip && nextLed == 0 && a.ledCount > 1) nextLed = 1
+        persist(changed = false)
+    }
+
+    private fun summaryOf(strip: Strip, p: Project?): MapSummary? =
+        p?.let { MapSummary(it.anchors.count { a -> a.led in 0 until strip.ledCount }, strip.ledCount, it.sent) }
+
+    private fun refreshSummaries() {
+        summaries = strips.mapNotNull { s -> summaryOf(s, prefs.loadProject(s.id))?.let { s.id to it } }.toMap()
+    }
+
+    // ---------- карта активной ленты ----------
+
+    /** Загружает карту ленты [id] (или пустое состояние, если её нет или лент нет вообще). */
+    private fun loadProjectOf(id: String?) {
+        projectJob?.cancel()
+        image = null
+        imageUri = null
+        anchors = emptyList()
+        selectedLed = null
+        nextLed = 0
+        mapSent = false
+        lastFrames = null
+        imageIsScan = false
+        roi = null
+        roiMode = false
+        projectReady = false
+
+        val p = id?.let { prefs.loadProject(it) }
+        if (p == null) {
+            nextLed = firstLed()
+            projectReady = true
+            return
+        }
+        projectJob = viewModelScope.launch {
+            val uri = Uri.parse(p.uri)
+            val bmp = try {
+                withContext(Dispatchers.IO) { decode(uri) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+            if (activeId != id) return@launch // пока декодировали, переключились на другую ленту
+            if (bmp != null) {
+                image = bmp
+                imageUri = uri
+                anchors = p.anchors
+                nextLed = p.nextLed
+                mapSent = p.sent
+            } else {
+                nextLed = firstLed()
+                message = "Фото карты ленты «${active?.name}» больше недоступно. Откройте фото или отсканируйте ленту заново"
+            }
+            projectReady = true
+        }
+    }
+
+    private fun scanFile(): File {
+        val key = (activeId ?: "strip").filter { it.isLetterOrDigit() }
+        return File(getApplication<Application>().filesDir, "scan_$key.png")
+    }
+
+    /** Снимок скана лежит в файле приложения; при удалении ленты удаляем и его (фото из галереи не трогаем). */
+    private fun deleteScanFile(uri: String) {
+        val u = Uri.parse(uri)
+        if (u.scheme != "file") return
+        val f = File(u.path ?: return)
+        if (f.parentFile == getApplication<Application>().filesDir) f.delete()
     }
 
     fun messageShown() {
@@ -121,6 +357,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- фото ----------
 
     fun openImage(uri: Uri) {
+        val owner = activeId ?: return
         try {
             getApplication<Application>().contentResolver
                 .takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -130,6 +367,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val bmp = withContext(Dispatchers.IO) { decode(uri) }
+                if (activeId != owner) return@launch // за время загрузки переключили ленту: фото не её
+                projectReady = true
                 image = bmp
                 imageUri = uri
                 anchors = emptyList()
@@ -174,7 +413,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Тап по пустому месту: ставит светодиод [nextLed] сюда. */
     fun tapEmpty(nx: Float, ny: Float) {
-        val n = settings.ledCount
+        val n = ledCount
         val led = nextLed
         if (led !in 0 until n) {
             selectedLed = null
@@ -220,47 +459,55 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Номер, с которого начинается расстановка: №1, если первый светодиод отключён. */
-    private fun firstLed(): Int = if (settings.skipFirst && settings.ledCount > 1) 1 else 0
+    private fun firstLed(): Int = if (skipFirst && ledCount > 1) 1 else 0
 
     private fun firstMissing(): Int {
-        val n = settings.ledCount
+        val n = ledCount
         val have = anchors.mapTo(HashSet()) { it.led }
         return (firstLed() until n).firstOrNull { it !in have } ?: n
     }
 
-    /** Первый светодиод отключён: точка №0 не нужна, расстановка идёт с №1. */
-    fun setSkipFirst(skip: Boolean) = updateSettings(settings.copy(skipFirst = skip))
-
     fun changeNextLed(v: Int) {
-        nextLed = v.coerceIn(0, max(settings.ledCount - 1, 0))
+        nextLed = v.coerceIn(0, max(ledCount - 1, 0))
     }
 
     fun setStep(step: Int) = updateSettings(settings.copy(step = step))
 
     fun updateSettings(s: Settings) {
         val fixed = s.copy(
-            host = s.host.trim(),
-            port = s.port.coerceIn(1, 65535),
-            ledCount = s.ledCount.coerceIn(1, GtProtocol.MAX_LEDS),
             intervalMs = s.intervalMs.coerceIn(60, 1000),
             scanSlotMs = s.scanSlotMs.coerceIn(40, 250),
             scanBri = s.scanBri.coerceIn(1, 255),
         )
+        val flipChanged = fixed.flipY != settings.flipY
         settings = fixed
         prefs.saveSettings(fixed)
-        nextLed = min(nextLed, fixed.ledCount)
-        if (fixed.skipFirst && fixed.ledCount > 1 && nextLed == 0) nextLed = 1
-        persist()
+        persist(changed = flipChanged) // направление Y меняет координаты, отправленная карта перестаёт совпадать
     }
 
-    private fun persist() = prefs.saveProject(imageUri?.toString(), anchors, nextLed)
+    /**
+     * Сохраняет карту активной ленты. [changed]: точки или их пересчёт изменились, ранее отправленная карта
+     * больше не совпадает с лентой.
+     */
+    private fun persist(changed: Boolean = true) {
+        val id = activeId ?: return
+        val uri = imageUri ?: return
+        if (!projectReady) return
+        if (changed) mapSent = false
+        prefs.saveProject(id, Project(uri.toString(), anchors, nextLed, mapSent))
+        val a = active ?: return
+        summaries = summaries + (id to MapSummary(anchors.count { it.led in 0 until a.ledCount }, a.ledCount, mapSent))
+    }
 
     // ---------- скан камерой ----------
 
     /** Проверяет ленту (число светодиодов, версию протокола скана) и открывает камеру. */
     fun startScanFlow() {
         if (scanChecking || sending || processing) return
-        val s = settings
+        val s = active ?: run {
+            message = "Сначала выберите ленту на вкладке «Лента»"
+            return
+        }
         viewModelScope.launch {
             scanChecking = true
             try {
@@ -279,7 +526,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         message = "На ленте $count светодиодов, приложение работает максимум с ${GtProtocol.MAX_LEDS}"
                     else -> {
                         if (count != s.ledCount) {
-                            updateSettings(settings.copy(ledCount = count))
+                            onLedCount(count, warn = false) // скан всё равно заменит карту
                             message = "Число светодиодов взято с ленты: $count"
                         }
                         scanScreenOpen = true
@@ -311,7 +558,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun runProcessing(frames: ScanFrames, rotationDeg: Int, area: Roi?, replaceImage: Boolean) {
         processing = true
         try {
-            val n = settings.ledCount
+            val n = ledCount
             val o = withContext(Dispatchers.Default) { ScanPipeline.process(frames, n, rotationDeg, area) }
             applyOutcome(o, replaceImage, area != null)
         } catch (e: CancellationException) {
@@ -333,7 +580,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (replaceImage) {
             val bmp = Bitmap.createBitmap(o.displayArgb, o.width, o.height, Bitmap.Config.ARGB_8888)
-            val file = File(getApplication<Application>().filesDir, "scan_frame.png")
+            val file = scanFile()
             withContext(Dispatchers.IO) { file.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } }
             image = bmp.asImageBitmap()
             imageUri = Uri.fromFile(file)
@@ -384,29 +631,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- лента ----------
 
-    fun queryLedCount(host: String, port: Int, onResult: (Int) -> Unit) {
-        viewModelScope.launch {
-            try {
-                val n = withContext(Dispatchers.IO) { TwinkClient(host.trim(), port).queryLedCount() }
-                onResult(n)
-                message = "На ленте светодиодов: $n"
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                message = describe(e, host.trim(), port)
-            }
-        }
-    }
-
     fun send() {
         val img = image ?: return
+        val a = active ?: return
         val s = settings
-        val n = s.ledCount
-        if (sending || !LedMapper.coversStrip(anchors, n, s.skipFirst)) return
+        val n = a.ledCount
+        if (sending || !LedMapper.coversStrip(anchors, n, a.skipFirst)) return
 
         val px = anchors.map { Anchor(it.led, it.x * img.width, it.y * img.height) }
         val dev = LedMapper.toDevice(LedMapper.interpolate(px, n)!!, s.flipY)
-        val client = TwinkClient(s.host, s.port)
+        val client = TwinkClient(a.host, a.port)
 
         sendJob = viewModelScope.launch {
             sending = true
@@ -421,12 +655,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         isCancelled = { !job.isActive },
                     )
                 }
-                message = "Готово: координаты $n светодиодов записаны в ленту"
+                mapSent = true
+                persist(changed = false)
+                message = "Готово: координаты $n светодиодов записаны в ленту «${a.name}»"
             } catch (e: CancellationException) {
                 message = "Отправка прервана. Лента осталась в режиме калибровки — отправьте заново или перезапустите питание"
                 throw e
             } catch (e: Exception) {
-                message = describe(e, s.host, s.port) + ". Если лента погасла — отправьте заново или перезапустите питание"
+                message = describe(e, a.host, a.port) + ". Если лента погасла — отправьте заново или перезапустите питание"
             } finally {
                 sending = false
             }

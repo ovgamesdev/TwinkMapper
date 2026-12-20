@@ -8,8 +8,10 @@ import androidx.compose.runtime.setValue
 import app.twinkmapper.core.DeviceConfig
 import app.twinkmapper.core.Discovery
 import app.twinkmapper.core.EffectParams
+import app.twinkmapper.core.Found
 import app.twinkmapper.core.GtEffects
 import app.twinkmapper.core.GtProtocol
+import app.twinkmapper.core.Identity
 import app.twinkmapper.core.ScheduleRule
 import app.twinkmapper.core.ScheduleStatus
 import app.twinkmapper.core.TwinkClient
@@ -30,6 +32,10 @@ data class ScheduleInfo(val status: ScheduleStatus, val rules: List<ScheduleRule
  * Управление лентой, как во вкладках «настройки» и «эффекты» оригинального приложения GyverTwink:
  * поиск лент в сети, питание, яркость, таймер выключения, автосмена эффектов, выбор эффекта и его параметры.
  *
+ * Работает всегда с одной, активной лентой ([host], [port]). При смене активной ленты вызывается [reset]:
+ * состояние прежней забывается, а ответы на её запросы, которые ещё в пути, отбрасываются (счётчик [epoch]).
+ * Список лент ведёт [MainViewModel]: контроллер только сообщает ему о найденных лентах и их ответах.
+ *
  * Прошивка отбрасывает пакеты, пришедшие раньше 50 мс после предыдущего, поэтому весь обмен идёт через
  * один замок с паузой [MIN_GAP_MS]. Команды ползунков копятся в очереди по ключу: при протяжке уходит
  * только последнее значение каждой команды.
@@ -38,12 +44,14 @@ class DeviceController(
     private val scope: CoroutineScope,
     private val host: () -> String,
     private val port: () -> Int,
-    private val onHost: (String) -> Unit,
+    /** Поиск нашёл ленты (с номером чипа и возможностями, если прошивка новая). */
+    private val onFound: (List<Found>) -> Unit,
+    /** Активная лента назвала себя: по нему приложение узнаёт ленту и берёт с прошивки «первый светодиод отключён». */
+    private val onIdentity: (Identity) -> Unit,
+    /** Число светодиодов активной ленты (всегда берётся с прошивки). */
     private val onLedCount: (Int) -> Unit,
     private val onMessage: (String) -> Unit,
 ) {
-    var devices by mutableStateOf<List<String>>(emptyList())
-        private set
     var searching by mutableStateOf(false)
         private set
     var loading by mutableStateOf(false)
@@ -66,6 +74,9 @@ class DeviceController(
     private var autoTried = false
     private var counter = 0
 
+    /** Растёт при каждой смене активной ленты; запрос, начатый при другом значении, свой результат не применяет. */
+    private var epoch = 0
+
     private suspend fun <T> net(block: () -> T): T = netLock.withLock {
         val gap = MIN_GAP_MS - (SystemClock.elapsedRealtime() - lastNet)
         if (gap > 0) delay(gap)
@@ -83,64 +94,108 @@ class DeviceController(
 
     // ---------- подключение ----------
 
-    /** Один раз за запуск: пробует сохранённый IP, а если лента не ответила — ищет в сети. */
+    /** Один раз за запуск: пробует IP активной ленты, а если лента не ответила (или лент ещё нет) — ищет в сети. */
     fun autoConnect() {
         if (autoTried || config != null) return
         autoTried = true
-        load(searchOnFail = true)
+        if (host().isBlank()) search() else load(searchOnFail = true)
+    }
+
+    /**
+     * Активной стала другая лента (или никакой): забываем состояние прежней и очередь её команд.
+     * Подключение к новой — отдельным [refresh].
+     */
+    fun reset() {
+        epoch++
+        synchronized(pending) { pending.clear() }
+        config = null
+        effect = null
+        schedule = null
+        loading = false
     }
 
     /** Запрашивает настройки у ленты по текущему IP. */
     fun refresh() = load(searchOnFail = false)
 
     private fun load(searchOnFail: Boolean) {
-        if (loading) return
+        if (loading || host().isBlank()) return
+        val gen = epoch
+        loading = true
         scope.launch {
-            loading = true
             val h = host()
             val p = port()
             try {
                 val c = net { TwinkClient(h, p).queryConfig() }
+                if (gen != epoch) return@launch
                 config = c
                 c.currentEffect?.let { effectIndex = it }
+                onLedCount(c.ledCount) // число светодиодов всегда берём с ленты, вручную его вводить не нужно
                 loadSchedule()
+                loadIdentity()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (gen != epoch) return@launch
                 config = null
                 effect = null
                 schedule = null
                 if (searchOnFail) search() else onMessage(describe(e))
             } finally {
-                loading = false
+                if (gen == epoch) loading = false
             }
         }
     }
 
-    /** Выбирает ленту по IP и подтягивает её настройки. */
-    fun select(ip: String) {
-        val addr = ip.trim()
-        if (addr.isEmpty()) return
-        synchronized(pending) { pending.clear() }
-        effect = null
-        schedule = null
-        onHost(addr)
-        refresh()
+    /** Спрашивает у активной ленты номер чипа и возможности прошивки. Старая прошивка отвечает неполно. */
+    private fun loadIdentity() {
+        val gen = epoch
+        scope.launch {
+            val h = host()
+            val p = port()
+            try {
+                val id = net { TwinkClient(h, p).queryIdentity() }
+                if (id != null && gen == epoch) onIdentity(id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // не критично: прошивка останется «неизвестной», ленту всё равно можно использовать
+            }
+        }
     }
 
-    /** Ищет ленты широковещательным запросом; одну найденную (или первую) сразу выбирает. */
+    /**
+     * Проверка ленты по IP перед добавлением в список: настройки (подтверждают, что это лента) и имя.
+     * Бросает исключение, если лента не ответила.
+     */
+    suspend fun probe(ip: String, port: Int): Pair<DeviceConfig, Identity?> {
+        val c = net { TwinkClient(ip, port).queryConfig() }
+        val id = try {
+            net { TwinkClient(ip, port).queryIdentity() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+        return c to id
+    }
+
+    /**
+     * Ищет ленты широковещательным запросом и отдаёт их списку лент ([onFound]).
+     * Если среди найденных есть активная, подтягивает её настройки.
+     */
     fun search() {
         if (searching) return
         scope.launch {
             searching = true
             try {
                 val p = port()
-                val ips = withContext(Dispatchers.IO) { Discovery.search(port = p) }
-                devices = ips
-                when {
-                    ips.isEmpty() -> onMessage("Ленты не найдены. Проверьте питание и что телефон в той же Wi-Fi сети")
-                    host() in ips -> refresh()
-                    else -> select(ips.first())
+                val found = withContext(Dispatchers.IO) { Discovery.search(port = p) }
+                if (found.isEmpty()) {
+                    onMessage("Ленты не найдены. Проверьте питание и что телефон в той же Wi-Fi сети")
+                } else {
+                    onFound(found)
+                    // после onFound активная лента могла сменить IP или появиться впервые
+                    if (found.any { it.ip == host() }) refresh()
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -237,12 +292,13 @@ class DeviceController(
      * если пояс на ленте отличается от пояса телефона, исправляет его, не трогая часы.
      */
     private fun loadSchedule() {
+        val gen = epoch
         scope.launch {
             val h = host()
             val p = port()
             try {
                 val first = net { TwinkClient(h, p).queryScheduleStatus() } ?: run {
-                    schedule = null // прошивка без расписания
+                    if (gen == epoch) schedule = null // прошивка без расписания
                     return@launch
                 }
                 var st: ScheduleStatus = first
@@ -253,7 +309,7 @@ class DeviceController(
                     st = net { TwinkClient(h, p).queryScheduleStatus() } ?: st
                 }
                 val rules = (0 until st.ruleCount.coerceAtMost(MAX_RULES)).map { i -> net { TwinkClient(h, p).queryRule(i) } }
-                schedule = ScheduleInfo(st, rules)
+                if (gen == epoch) schedule = ScheduleInfo(st, rules)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -339,12 +395,13 @@ class DeviceController(
         effectIndex = idx
         effect = null
         synchronized(pending) { pending.keys.removeAll { it.startsWith("fx:") } }
+        val gen = epoch
         scope.launch {
             val h = host()
             val p = port()
             try {
                 val e = net { TwinkClient(h, p).queryEffect(idx) }
-                if (effectIndex == idx) effect = e
+                if (effectIndex == idx && gen == epoch) effect = e
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
