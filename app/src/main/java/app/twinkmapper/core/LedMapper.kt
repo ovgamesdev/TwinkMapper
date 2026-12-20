@@ -30,6 +30,24 @@ object LedMapper {
     fun coversStrip(anchors: List<Anchor>, n: Int, skipFirst: Boolean = false): Boolean =
         n >= 1 && (skipFirst || anchors.any { it.led == 0 }) && anchors.any { it.led == n - 1 }
 
+    /** Сколько опорных точек выйдет за пределы ленты (0 until [n]) после сдвига номеров на [delta]. */
+    fun shiftLost(anchors: List<Anchor>, delta: Int, n: Int): Int =
+        anchors.count { it.led in 0 until n && it.led + delta !in 0 until n }
+
+    /**
+     * Сдвигает номера всех точек на [delta] (положения на фото не меняются). Точки, оказавшиеся
+     * за пределами ленты (0 until [n]), отбрасываются. Результат упорядочен по номеру.
+     */
+    fun shiftNumbers(anchors: List<Anchor>, delta: Int, n: Int): List<Anchor> =
+        anchors.map { it.copy(led = it.led + delta) }.filter { it.led in 0 until n }.sortedBy { it.led }
+
+    /** Сдвиг для сообщений: «+1», «−2», «0». */
+    fun signed(delta: Int): String = when {
+        delta > 0 -> "+$delta"
+        delta < 0 -> "−${-delta}"
+        else -> "0"
+    }
+
     /**
      * Положения всех [n] светодиодов: линейная интерполяция между опорными точками.
      * Светодиоды вне диапазона опорных получают координаты ближайшей. null — опорных точек нет.

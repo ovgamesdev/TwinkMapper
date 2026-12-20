@@ -202,6 +202,7 @@ private fun BottomPanel(vm: MainViewModel, onScan: () -> Unit) {
     val complete = LedMapper.coversStrip(vm.anchors, n, skipFirst)
     val placed = vm.anchors.count { it.led in 0 until n }
     var confirmClear by remember { mutableStateOf(false) }
+    var showShift by remember { mutableStateOf(false) }
     var expanded by rememberSaveable { mutableStateOf(false) }
     val busy = vm.sending || vm.processing || vm.scanChecking
     val detected = vm.anchors.count { it.kind == Anchor.DETECTED }
@@ -311,7 +312,10 @@ private fun BottomPanel(vm: MainViewModel, onScan: () -> Unit) {
                             if (vm.roi != null) OutlinedButton(onClick = vm::resetRoi, enabled = !busy) { Text("Без рамки") }
                         }
                     }
-                    OutlinedButton(onClick = { confirmClear = true }, enabled = vm.anchors.isNotEmpty() && !vm.sending) { Text("Очистить все точки") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { showShift = true }, enabled = vm.anchors.isNotEmpty() && !busy) { Text("Сдвинуть номера…") }
+                        OutlinedButton(onClick = { confirmClear = true }, enabled = vm.anchors.isNotEmpty() && !vm.sending) { Text("Очистить все") }
+                    }
 
                     Text(
                         "Лента: ${strip.name} (${strip.host})" + if (vm.mapSent) ". Эта карта уже записана в ленту и после этого не менялась." else "",
@@ -349,6 +353,66 @@ private fun BottomPanel(vm: MainViewModel, onScan: () -> Unit) {
             onDismiss = { confirmClear = false },
         )
     }
+    if (showShift) ShiftDialog(vm) { showShift = false }
+}
+
+/**
+ * Сдвиг номеров всех точек без перестановки: например, на −1, если фото сделано с нулевым светодиодом,
+ * а потом он был отключён и точка на нём больше не нужна (она выйдет за ленту и удалится).
+ */
+@Composable
+private fun ShiftDialog(vm: MainViewModel, onDismiss: () -> Unit) {
+    var delta by remember { mutableStateOf(if (vm.skipFirst) -1 else 0) }
+    val n = vm.ledCount
+    val inRange = vm.anchors.filter { it.led in 0 until n }
+    val lost = vm.shiftLost(delta)
+    val moved = LedMapper.shiftNumbers(vm.anchors, delta, n)
+    val step = Modifier.size(40.dp)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Сдвинуть номера") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    "Все точки получат новые номера, положение на фото не меняется. " +
+                        "Например, −1: фото сделано с нулевым светодиодом, а потом его отключили.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    OutlinedButton(onClick = { delta -= 10 }, contentPadding = PaddingValues(0.dp), modifier = step) { Text("−10") }
+                    OutlinedButton(onClick = { delta -= 1 }, contentPadding = PaddingValues(0.dp), modifier = step) { Text("−1") }
+                    Text(
+                        LedMapper.signed(delta),
+                        modifier = Modifier.widthIn(min = 44.dp),
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    OutlinedButton(onClick = { delta += 1 }, contentPadding = PaddingValues(0.dp), modifier = step) { Text("+1") }
+                    OutlinedButton(onClick = { delta += 10 }, contentPadding = PaddingValues(0.dp), modifier = step) { Text("+10") }
+                }
+                if (moved.isNotEmpty() && inRange.isNotEmpty()) {
+                    Text(
+                        "Точки №${inRange.first().led}…№${inRange.last().led} получат номера №${moved.first().led}…№${moved.last().led}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                if (lost > 0) {
+                    Text(
+                        "За пределы ленты (№0–№${n - 1}) выйдет и будет удалено точек: $lost",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { vm.shiftNumbers(delta); onDismiss() },
+                enabled = delta != 0 && lost < inRange.size,
+            ) { Text("Сдвинуть") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+    )
 }
 
 @Composable

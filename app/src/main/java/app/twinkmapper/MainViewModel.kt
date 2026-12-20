@@ -461,6 +461,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         message = "Убрано сомнительных точек: $bad. Положения достроены по соседям"
     }
 
+    /** Сколько точек выйдет за пределы ленты, если сдвинуть номера на [delta] (для предпросмотра). */
+    fun shiftLost(delta: Int): Int = LedMapper.shiftLost(anchors, delta, ledCount)
+
+    /**
+     * Сдвигает номера всех точек на [delta], не трогая их положение на фото: так не нужно расставлять точки
+     * заново, если лента изменилась (например, отключили нулевой светодиод). Вышедшие за ленту точки удаляются.
+     */
+    fun shiftNumbers(delta: Int) {
+        if (delta == 0 || anchors.isEmpty() || sending) return
+        val lost = LedMapper.shiftLost(anchors, delta, ledCount)
+        val sel = selectedLed
+        anchors = LedMapper.shiftNumbers(anchors, delta, ledCount)
+        selectedLed = sel?.plus(delta)?.takeIf { l -> anchors.any { it.led == l } }
+        nextLed = firstMissing()
+        persist()
+        message = "Номера точек сдвинуты на ${LedMapper.signed(delta)}" +
+            if (lost > 0) ". Вышло за пределы ленты и удалено точек: $lost" else ""
+    }
+
     /** Номер, с которого начинается расстановка: №1, если первый светодиод отключён. */
     private fun firstLed(): Int = if (skipFirst && ledCount > 1) 1 else 0
 
