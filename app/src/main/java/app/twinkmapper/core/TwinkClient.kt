@@ -17,13 +17,13 @@ class TwinkClient(private val host: String, private val port: Int = GtProtocol.D
 
     class NoReplyException(host: String, port: Int) : IOException("Нет ответа от $host:$port")
 
-    /** Число светодиодов, которое сейчас настроено на ленте. */
-    fun queryLedCount(attempts: Int = 3, timeoutMs: Int = 700): Int {
+    /** Отправляет [packet] и ждёт ответ, который распознаёт [parse]; null, если ответа нет. */
+    private fun <T : Any> request(packet: ByteArray, attempts: Int, timeoutMs: Int, parse: (ByteArray, Int) -> T?): T? {
         val addr = InetAddress.getByName(host)
         DatagramSocket().use { s ->
             val buf = ByteArray(64)
             repeat(attempts) {
-                send(s, addr, GtProtocol.requestSettings())
+                send(s, addr, packet)
                 val end = System.currentTimeMillis() + timeoutMs
                 while (true) {
                     val left = (end - System.currentTimeMillis()).toInt()
@@ -35,11 +35,31 @@ class TwinkClient(private val host: String, private val port: Int = GtProtocol.D
                     } catch (e: SocketTimeoutException) {
                         break
                     }
-                    GtProtocol.parseLedCount(buf, p.length)?.let { return it }
+                    parse(buf, p.length)?.let { return it }
                 }
             }
         }
-        throw NoReplyException(host, port)
+        return null
+    }
+
+    /** Число светодиодов, которое сейчас настроено на ленте. */
+    fun queryLedCount(attempts: Int = 3, timeoutMs: Int = 700): Int =
+        request(GtProtocol.requestSettings(), attempts, timeoutMs, GtProtocol::parseLedCount)
+            ?: throw NoReplyException(host, port)
+
+    /** Версия протокола быстрого скана в прошивке; null — прошивка старая (или лента не ответила). */
+    fun queryScanVersion(attempts: Int = 2, timeoutMs: Int = 600): Int? =
+        request(GtProtocol.scanVersionQuery(), attempts, timeoutMs, GtProtocol::parseScanVersion)
+
+    /**
+     * Запускает скан на ленте. Пакет отправляется один раз: прошивка занята сканом
+     * и повтор запустил бы его заново. Перед отправкой пауза [settleMs]: прошивка отбрасывает
+     * пакет, пришедший раньше 50 мс после предыдущего (например, после запроса версии).
+     */
+    fun startScan(slotMs: Int, bits: Int, bri: Int, settleMs: Long = 80) {
+        Thread.sleep(settleMs)
+        val addr = InetAddress.getByName(host)
+        DatagramSocket().use { s -> send(s, addr, GtProtocol.scanStart(slotMs, bits, bri)) }
     }
 
     /**

@@ -3,8 +3,17 @@ package app.twinkmapper.core
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-/** Опорная точка: светодиод с номером [led] стоит в (x, y). Единицы по обеим осям одинаковые. */
-data class Anchor(val led: Int, val x: Float, val y: Float)
+/**
+ * Опорная точка: светодиод с номером [led] стоит в (x, y). Единицы по обеим осям одинаковые.
+ * [kind]: поставлена вручную, найдена сканом, найдена сканом, но сомнительная.
+ */
+data class Anchor(val led: Int, val x: Float, val y: Float, val kind: Int = MANUAL) {
+    companion object {
+        const val MANUAL = 0
+        const val DETECTED = 1
+        const val DOUBTFUL = 2
+    }
+}
 
 data class Pt(val x: Float, val y: Float)
 

@@ -47,6 +47,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.twinkmapper.MainViewModel
+import app.twinkmapper.core.Anchor
 import app.twinkmapper.core.LedMapper
 import app.twinkmapper.data.Settings
 
@@ -56,6 +57,8 @@ fun MainScreen(vm: MainViewModel) {
     val snackbar = remember { SnackbarHostState() }
     var showSettings by remember { mutableStateOf(false) }
     var confirmOpen by remember { mutableStateOf(false) }
+    var confirmScan by remember { mutableStateOf(false) }
+    val startScan: () -> Unit = { if (vm.anchors.isEmpty()) vm.startScanFlow() else confirmScan = true }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.openImage(uri)
@@ -73,43 +76,52 @@ fun MainScreen(vm: MainViewModel) {
     val n = vm.settings.ledCount
     val path = remember(vm.anchors, n) { LedMapper.interpolate(vm.anchors, n) }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Карта светодиодов") },
-                actions = {
-                    TextButton(onClick = { if (vm.anchors.isEmpty()) openPicker() else confirmOpen = true }) { Text("Фото") }
-                    IconButton(onClick = { showSettings = true }) { Icon(Icons.Default.Settings, contentDescription = "Настройки") }
-                },
-            )
-        },
-        snackbarHost = { SnackbarHost(snackbar) },
-    ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                if (vm.image == null) {
-                    Column(
-                        Modifier.align(Alignment.Center).padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text("Откройте фото гирлянды, где видны все светодиоды", textAlign = TextAlign.Center)
-                        Button(onClick = openPicker) { Text("Открыть фото") }
+    if (vm.scanScreenOpen) {
+        ScanScreen(vm)
+    } else {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text("Карта светодиодов") },
+                    actions = {
+                        TextButton(onClick = startScan, enabled = !vm.scanChecking && !vm.processing && !vm.sending) { Text("Скан") }
+                        TextButton(onClick = { if (vm.anchors.isEmpty()) openPicker() else confirmOpen = true }) { Text("Фото") }
+                        IconButton(onClick = { showSettings = true }) { Icon(Icons.Default.Settings, contentDescription = "Настройки") }
+                    },
+                )
+            },
+            snackbarHost = { SnackbarHost(snackbar) },
+        ) { padding ->
+            Column(Modifier.padding(padding).fillMaxSize()) {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    if (vm.image == null) {
+                        Column(
+                            Modifier.align(Alignment.Center).padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text("Отсканируйте ленту камерой или откройте фото гирлянды, где видны все светодиоды", textAlign = TextAlign.Center)
+                            Button(onClick = startScan, enabled = !vm.scanChecking) { Text("Скан камерой") }
+                            OutlinedButton(onClick = openPicker) { Text("Открыть фото") }
+                        }
+                    } else {
+                        PhotoCanvas(
+                            image = vm.image,
+                            anchors = vm.anchors,
+                            path = path,
+                            selectedLed = vm.selectedLed,
+                            onSelect = vm::select,
+                            onTapEmpty = vm::tapEmpty,
+                            onMove = vm::moveAnchor,
+                            onMoveEnd = vm::moveFinished,
+                            roiMode = vm.roiMode,
+                            roi = vm.roi,
+                            onRoi = vm::setRoi,
+                        )
                     }
-                } else {
-                    PhotoCanvas(
-                        image = vm.image,
-                        anchors = vm.anchors,
-                        path = path,
-                        selectedLed = vm.selectedLed,
-                        onSelect = vm::select,
-                        onTapEmpty = vm::tapEmpty,
-                        onMove = vm::moveAnchor,
-                        onMoveEnd = vm::moveFinished,
-                    )
                 }
+                BottomPanel(vm, onScan = startScan)
             }
-            BottomPanel(vm)
         }
     }
 
@@ -118,6 +130,13 @@ fun MainScreen(vm: MainViewModel) {
             text = "Новое фото сбросит расставленные точки. Продолжить?",
             onYes = { confirmOpen = false; openPicker() },
             onDismiss = { confirmOpen = false },
+        )
+    }
+    if (confirmScan) {
+        ConfirmDialog(
+            text = "Новый скан заменит расставленные точки и фото. Продолжить?",
+            onYes = { confirmScan = false; vm.startScanFlow() },
+            onDismiss = { confirmScan = false },
         )
     }
     if (showSettings) {
@@ -131,12 +150,16 @@ fun MainScreen(vm: MainViewModel) {
 }
 
 @Composable
-private fun BottomPanel(vm: MainViewModel) {
+private fun BottomPanel(vm: MainViewModel, onScan: () -> Unit) {
     val s = vm.settings
     val n = s.ledCount
     val complete = LedMapper.coversStrip(vm.anchors, n)
     val placed = vm.anchors.count { it.led in 0 until n }
     var confirmClear by remember { mutableStateOf(false) }
+    val busy = vm.sending || vm.processing || vm.scanChecking
+    val detected = vm.anchors.count { it.kind == Anchor.DETECTED }
+    val doubtful = vm.anchors.count { it.kind == Anchor.DOUBTFUL }
+    val manual = vm.anchors.count { it.kind == Anchor.MANUAL }
 
     Surface(tonalElevation = 3.dp) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -174,6 +197,42 @@ private fun BottomPanel(vm: MainViewModel) {
                 style = MaterialTheme.typography.bodySmall,
                 color = if (complete) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
             )
+
+            if (detected + doubtful > 0) {
+                Text(
+                    "Найдено сканом: $detected (зелёные), сомнительных: $doubtful (красные), вручную: $manual (голубые)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (vm.processing || vm.scanChecking) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Text(
+                    if (vm.processing) "Расшифровываю скан…" else "Проверяю ленту…",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onScan, enabled = !busy) {
+                    Text(if (vm.hasScanFrames) "Пересканировать" else "Скан камерой")
+                }
+                if (doubtful > 0) {
+                    OutlinedButton(onClick = vm::removeDoubtful, enabled = !busy) { Text("Убрать сомнительные ($doubtful)") }
+                }
+            }
+            if (vm.roiMode) {
+                Text("Проведите пальцем по фото, выделяя область с лентой", style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = vm::applyRoi, enabled = vm.roi != null) { Text("Искать здесь") }
+                    OutlinedButton(onClick = vm::cancelRoi) { Text("Отмена") }
+                }
+            } else if (vm.hasScanFrames) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = vm::startRoi, enabled = !busy) { Text("Рамка поиска") }
+                    if (vm.roi != null) OutlinedButton(onClick = vm::resetRoi, enabled = !busy) { Text("Без рамки") }
+                }
+            }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = vm::deleteSelected, enabled = vm.selectedLed != null && !vm.sending) {
@@ -224,6 +283,8 @@ private fun SettingsDialog(
     var count by remember { mutableStateOf(settings.ledCount.toString()) }
     var interval by remember { mutableStateOf(settings.intervalMs.toString()) }
     var flipY by remember { mutableStateOf(settings.flipY) }
+    var scanSlot by remember { mutableStateOf(settings.scanSlotMs.toString()) }
+    var scanBri by remember { mutableStateOf(settings.scanBri.toString()) }
     val number = KeyboardOptions(keyboardType = KeyboardType.Number)
 
     AlertDialog(
@@ -238,6 +299,8 @@ private fun SettingsDialog(
                     OutlinedButton(onClick = { onQuery(host, port.toIntOrNull() ?: settings.port) { count = it.toString() } }) { Text("С ленты") }
                 }
                 OutlinedTextField(interval, { interval = it.filter(Char::isDigit) }, label = { Text("Пауза между пакетами, мс (60–1000)") }, singleLine = true, keyboardOptions = number, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(scanSlot, { scanSlot = it.filter(Char::isDigit) }, label = { Text("Слот скана, мс (40–250)") }, singleLine = true, keyboardOptions = number, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(scanBri, { scanBri = it.filter(Char::isDigit) }, label = { Text("Яркость при скане (1–255)") }, singleLine = true, keyboardOptions = number, modifier = Modifier.fillMaxWidth())
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Верх фото = большой Y", Modifier.weight(1f))
                     Switch(checked = flipY, onCheckedChange = { flipY = it })
@@ -253,6 +316,8 @@ private fun SettingsDialog(
                         ledCount = count.toIntOrNull() ?: settings.ledCount,
                         intervalMs = interval.toIntOrNull() ?: settings.intervalMs,
                         flipY = flipY,
+                        scanSlotMs = scanSlot.toIntOrNull() ?: settings.scanSlotMs,
+                        scanBri = scanBri.toIntOrNull() ?: settings.scanBri,
                     ),
                 )
             }) { Text("Сохранить") }

@@ -41,6 +41,24 @@ object GtProtocol {
     /** Конец калибровки: прошивка считает границы и сохраняет координаты в EEPROM. */
     fun finishCalibration() = pkt(3, 2)
 
+    /** Запрос версии протокола быстрого скана; старая прошивка не отвечает. */
+    fun scanVersionQuery() = pkt(3, 4)
+
+    /** Запуск быстрого скана: лента сама проигрывает кодовую последовательность (см. scan.ino). */
+    fun scanStart(slotMs: Int, bits: Int, bri: Int) = pkt(3, 3, slotMs, bits, bri)
+
+    /** Сколько разрядов кода нужно для [n] светодиодов (минимум 1). */
+    fun scanBits(n: Int): Int = if (n <= 2) 1 else 32 - Integer.numberOfLeadingZeros(n - 1)
+
+    /** Слотов в последовательности: вспышка, пауза и пара (паттерн, инверсия) на каждый разряд. */
+    fun scanSlots(bits: Int): Int = 2 + 2 * bits
+
+    fun parseScanVersion(reply: ByteArray, len: Int): Int? {
+        if (len < 5) return null
+        if (reply[0] != 'G'.code.toByte() || reply[1] != 'T'.code.toByte() || reply[2].toInt() != 3 || reply[3].toInt() != 4) return null
+        return reply[4].toInt() and 0xFF
+    }
+
     /** Число светодиодов из ответа на [requestSettings]; null, если это не он. */
     fun parseLedCount(reply: ByteArray, len: Int): Int? {
         if (len < 5) return null

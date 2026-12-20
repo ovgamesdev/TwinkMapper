@@ -22,6 +22,7 @@ class FakeTwink(var ledAm: Int = 50, private val ledMax: Int = 500) : Thread() {
     @Volatile var outOfBounds = 0
     @Volatile var mmW = -1
     @Volatile var mmH = -1
+    @Volatile var scanStarts = ArrayList<IntArray>()
     val port get() = socket.localPort
 
     init { isDaemon = true }
@@ -56,6 +57,11 @@ class FakeTwink(var ledAm: Int = 50, private val ledMax: Int = 500) : Thread() {
                     val cur = u(b, 4) * 100 + u(b, 5)
                     if (cur > 0) { xy[cur - 1][0] = u(b, 6); xy[cur - 1][1] = u(b, 7) }
                     if (cur >= ledMax) outOfBounds++
+                }
+                3 -> scanStarts.add(intArrayOf(u(b, 4), u(b, 5), u(b, 6)))
+                4 -> {
+                    val r = byteArrayOf('G'.code.toByte(), 'T'.code.toByte(), 3, 4, 1)
+                    socket.send(DatagramPacket(r, r.size, p.address, p.port))
                 }
                 2 -> {
                     calibrating = false
@@ -193,6 +199,34 @@ class CoreTest {
             TwinkClient("127.0.0.1", port).queryLedCount(attempts = 2, timeoutMs = 200)
             throw AssertionError("ожидали NoReplyException")
         } catch (e: TwinkClient.NoReplyException) { /* ok */ }
+    }
+
+    @Test fun scanVersionAndStart() {
+        val dev = FakeTwink(ledAm = 30).also { it.start() }
+        try {
+            val c = TwinkClient("127.0.0.1", dev.port)
+            assertEquals(1, c.queryScanVersion())
+            c.startScan(100, 9, 80)
+            Thread.sleep(150)
+            assertEquals(1, dev.scanStarts.size)
+            assertArrayEquals(intArrayOf(100, 9, 80), dev.scanStarts[0])
+        } finally { dev.close() }
+        val dead = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
+        val port = dead.localPort
+        dead.close()
+        assertNull(TwinkClient("127.0.0.1", port).queryScanVersion(attempts = 1, timeoutMs = 150))
+    }
+
+    @Test fun scanHelpers() {
+        assertEquals(9, GtProtocol.scanBits(499))
+        assertEquals(9, GtProtocol.scanBits(500))
+        assertEquals(8, GtProtocol.scanBits(256))
+        assertEquals(9, GtProtocol.scanBits(257))
+        assertEquals(1, GtProtocol.scanBits(1))
+        assertEquals(20, GtProtocol.scanSlots(9))
+        assertArrayEquals(bytes(71, 84, 3, 3, 100, 9, 80), GtProtocol.scanStart(100, 9, 80))
+        assertEquals(1, GtProtocol.parseScanVersion(bytes(71, 84, 3, 4, 1), 5))
+        assertNull(GtProtocol.parseScanVersion(bytes(71, 84, 3, 1, 1), 5))
     }
 
     @Test fun endToEndFromAnchors() {

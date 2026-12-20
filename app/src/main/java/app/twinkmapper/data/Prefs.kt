@@ -15,6 +15,10 @@ data class Settings(
     /** true — «вверх» на фото соответствует большему Y. */
     val flipY: Boolean = true,
     val step: Int = 1,
+    /** Длительность одного слота быстрого скана, мс (прошивка ограничивает 40–250). */
+    val scanSlotMs: Int = 100,
+    /** Яркость ленты во время скана, 1–255. */
+    val scanBri: Int = 80,
 )
 
 /** Сохранённая работа: фото и опорные точки (x, y — доли ширины и высоты фото). */
@@ -32,6 +36,8 @@ class Prefs(context: Context) {
             intervalMs = sp.getInt("intervalMs", d.intervalMs),
             flipY = sp.getBoolean("flipY", d.flipY),
             step = sp.getInt("step", d.step),
+            scanSlotMs = sp.getInt("scanSlotMs", d.scanSlotMs),
+            scanBri = sp.getInt("scanBri", d.scanBri),
         )
     }
 
@@ -39,6 +45,7 @@ class Prefs(context: Context) {
         sp.edit()
             .putString("host", s.host).putInt("port", s.port).putInt("ledCount", s.ledCount)
             .putInt("intervalMs", s.intervalMs).putBoolean("flipY", s.flipY).putInt("step", s.step)
+            .putInt("scanSlotMs", s.scanSlotMs).putInt("scanBri", s.scanBri)
             .apply()
     }
 
@@ -48,7 +55,7 @@ class Prefs(context: Context) {
             val arr = JSONArray(sp.getString("projectAnchors", "[]"))
             val anchors = (0 until arr.length()).map {
                 val o = arr.getJSONObject(it)
-                Anchor(o.getInt("led"), o.getDouble("x").toFloat(), o.getDouble("y").toFloat())
+                Anchor(o.getInt("led"), o.getDouble("x").toFloat(), o.getDouble("y").toFloat(), o.optInt("kind", Anchor.MANUAL))
             }
             Project(uri, anchors, sp.getInt("projectNext", 0))
         } catch (e: Exception) {
@@ -58,7 +65,7 @@ class Prefs(context: Context) {
 
     fun saveProject(uri: String?, anchors: List<Anchor>, nextLed: Int) {
         val arr = JSONArray()
-        anchors.forEach { arr.put(JSONObject().put("led", it.led).put("x", it.x.toDouble()).put("y", it.y.toDouble())) }
+        anchors.forEach { arr.put(JSONObject().put("led", it.led).put("x", it.x.toDouble()).put("y", it.y.toDouble()).put("kind", it.kind)) }
         sp.edit()
             .putString("projectUri", uri)
             .putString("projectAnchors", arr.toString())

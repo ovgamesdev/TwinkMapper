@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -35,6 +36,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.twinkmapper.core.Anchor
 import app.twinkmapper.core.Pt
+import app.twinkmapper.core.Roi
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -43,6 +46,12 @@ private enum class Gesture { PointPending, Pending, Dragging, Transform }
 private val SelectedColor = Color(0xFFFFEB3B)
 private val AnchorColor = Color(0xFF00E5FF)
 private val LedDotColor = Color(0xFFFFB300)
+private val DetectedColor = Color(0xFF69F0AE)
+private val DoubtfulColor = Color(0xFFFF5252)
+private val RoiColor = Color(0xFFFFFFFF)
+
+/** Подписи у каждой точки только пока их немного; потом только у выбранной, сомнительных и каждой десятой. */
+private const val ALL_LABELS_UP_TO = 40
 
 /**
  * Фото с точками светодиодов.
@@ -61,6 +70,9 @@ fun PhotoCanvas(
     onMove: (Int, Float, Float) -> Unit,
     onMoveEnd: () -> Unit,
     modifier: Modifier = Modifier,
+    roiMode: Boolean = false,
+    roi: Roi? = null,
+    onRoi: (Roi) -> Unit = {},
 ) {
     val textMeasurer = rememberTextMeasurer(cacheSize = 512)
     val labelStyle = remember { TextStyle(color = Color.White, fontSize = 12.sp, background = Color(0xAA000000)) }
@@ -89,6 +101,8 @@ fun PhotoCanvas(
     val onMoveNow by rememberUpdatedState(onMove)
     val onMoveEndNow by rememberUpdatedState(onMoveEnd)
     val fitNow by rememberUpdatedState(fit)
+    val roiModeNow by rememberUpdatedState(roiMode)
+    val onRoiNow by rememberUpdatedState(onRoi)
 
     Canvas(
         modifier = modifier
@@ -107,6 +121,25 @@ fun PhotoCanvas(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     if (imageNow == null) return@awaitEachGesture
+
+                    if (roiModeNow) {
+                        // рамка: тянем палец по фото, углы — точка касания и текущая точка
+                        val a = toNorm(down.position)
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val c = event.changes.first()
+                            val b = toNorm(c.position)
+                            onRoiNow(
+                                Roi(
+                                    min(a.x, b.x).coerceIn(0f, 1f), min(a.y, b.y).coerceIn(0f, 1f),
+                                    max(a.x, b.x).coerceIn(0f, 1f), max(a.y, b.y).coerceIn(0f, 1f),
+                                ),
+                            )
+                            event.changes.forEach { it.consume() }
+                            if (event.changes.none { it.pressed }) break
+                        }
+                        return@awaitEachGesture
+                    }
                     val slop = viewConfiguration.touchSlop
 
                     val hit = anchorsNow
@@ -194,19 +227,38 @@ fun PhotoCanvas(
         }
         path?.forEach { q -> drawCircle(LedDotColor, radius = 2.5.dp.toPx(), center = toScreen(q.x, q.y)) }
 
-        // опорные точки
-        val r = 9.dp.toPx()
+        // опорные точки: вручную — голубые, найденные сканом — зелёные, сомнительные — красные
+        val many = anchors.size > ALL_LABELS_UP_TO
         anchors.forEach { a ->
             val c = toScreen(a.x, a.y)
+            val r = (if (many && a.kind != Anchor.MANUAL) 5.dp else 9.dp).toPx()
             val margin = r * 4
             if (c.x < -margin || c.y < -margin || c.x > size.width + margin || c.y > size.height + margin) return@forEach
             val selected = a.led == selectedLed
+            val color = when {
+                selected -> SelectedColor
+                a.kind == Anchor.DOUBTFUL -> DoubtfulColor
+                a.kind == Anchor.DETECTED -> DetectedColor
+                else -> AnchorColor
+            }
             drawCircle(Color.Black, radius = r + 2.dp.toPx(), center = c)
-            drawCircle(if (selected) SelectedColor else AnchorColor, radius = if (selected) r + 2.dp.toPx() else r, center = c, style = Stroke(width = 2.5.dp.toPx()))
-            // drawText(textMeasurer, text, topLeft) берёт ширину как «ширина холста - topLeft.x»
-            // и падает, если подпись правее края; готовый TextLayoutResult этого не требует
-            val label = textMeasurer.measure(a.led.toString(), labelStyle)
-            drawText(label, topLeft = c + Offset(r + 4.dp.toPx(), -r - 4.dp.toPx()))
+            drawCircle(color, radius = if (selected) r + 2.dp.toPx() else r, center = c, style = Stroke(width = 2.5.dp.toPx()))
+            val showLabel = !many || selected || a.kind == Anchor.DOUBTFUL || a.led % 10 == 0
+            if (showLabel) {
+                // drawText(textMeasurer, text, topLeft) берёт ширину как «ширина холста - topLeft.x»
+                // и падает, если подпись правее края; готовый TextLayoutResult этого не требует
+                val label = textMeasurer.measure(a.led.toString(), labelStyle)
+                drawText(label, topLeft = c + Offset(r + 4.dp.toPx(), -r - 4.dp.toPx()))
+            }
+        }
+
+        // рамка «искать только здесь»
+        if (roi != null) {
+            val tl = toScreen(roi.left, roi.top)
+            val br = toScreen(roi.right, roi.bottom)
+            val sz = Size(br.x - tl.x, br.y - tl.y)
+            drawRect(RoiColor.copy(alpha = 0.12f), topLeft = tl, size = sz)
+            drawRect(RoiColor, topLeft = tl, size = sz, style = Stroke(width = 2.dp.toPx()))
         }
     }
 }

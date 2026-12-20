@@ -2,6 +2,7 @@ package app.twinkmapper
 
 import android.app.Application
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
 import androidx.compose.runtime.getValue
@@ -16,6 +17,10 @@ import androidx.lifecycle.viewModelScope
 import app.twinkmapper.core.Anchor
 import app.twinkmapper.core.GtProtocol
 import app.twinkmapper.core.LedMapper
+import app.twinkmapper.core.Roi
+import app.twinkmapper.core.ScanFrames
+import app.twinkmapper.core.ScanOutcome
+import app.twinkmapper.core.ScanPipeline
 import app.twinkmapper.core.TwinkClient
 import app.twinkmapper.data.Prefs
 import app.twinkmapper.data.Settings
@@ -24,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.net.UnknownHostException
 import kotlin.math.max
 import kotlin.math.min
@@ -53,6 +59,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var message by mutableStateOf<String?>(null)
         private set
+
+    /** Открыт экран камеры. */
+    var scanScreenOpen by mutableStateOf(false)
+        private set
+    var scanChecking by mutableStateOf(false)
+        private set
+    var processing by mutableStateOf(false)
+        private set
+
+    /** Рамка «искать только здесь» (доли кадра) и режим её рисования. */
+    var roi by mutableStateOf<Roi?>(null)
+        private set
+    var roiMode by mutableStateOf(false)
+        private set
+
+    /** Кадры последнего скана (только в памяти): позволяют повторить расшифровку с рамкой без новой съёмки. */
+    private var lastFrames: ScanFrames? = null
+    private var lastRotation = 0
+    private var imageIsScan = false
+    val hasScanFrames get() = lastFrames != null && imageIsScan
 
     private var imageUri: Uri? = null
     private var sendJob: Job? = null
@@ -99,6 +125,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 anchors = emptyList()
                 selectedLed = null
                 nextLed = 0
+                lastFrames = null
+                imageIsScan = false
+                roi = null
+                roiMode = false
                 persist()
             } catch (e: CancellationException) {
                 throw e
@@ -110,7 +140,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** ImageDecoder сам учитывает EXIF-поворот; крупные снимки уменьшаем, чтобы не съесть память. */
     private fun decode(uri: Uri): ImageBitmap {
-        val src = ImageDecoder.createSource(getApplication<Application>().contentResolver, uri)
+        val src = if (uri.scheme == "file") {
+            ImageDecoder.createSource(File(uri.path!!))
+        } else {
+            ImageDecoder.createSource(getApplication<Application>().contentResolver, uri)
+        }
         val bmp = ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             val longest = max(info.size.width, info.size.height)
@@ -143,7 +177,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun moveAnchor(led: Int, nx: Float, ny: Float) {
-        anchors = anchors.map { if (it.led == led) Anchor(led, nx.coerceIn(0f, 1f), ny.coerceIn(0f, 1f)) else it }
+        anchors = anchors.map { if (it.led == led) Anchor(led, nx.coerceIn(0f, 1f), ny.coerceIn(0f, 1f), Anchor.MANUAL) else it }
     }
 
     /** Вызывается, когда палец отпущен после перетаскивания. */
@@ -164,6 +198,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         persist()
     }
 
+    /** Убирает точки, помеченные сомнительными (выбросы, отражения); пропуск достроится по соседям. */
+    fun removeDoubtful() {
+        val bad = anchors.count { it.kind == Anchor.DOUBTFUL }
+        if (bad == 0) return
+        anchors = anchors.filter { it.kind != Anchor.DOUBTFUL }
+        if (selectedLed != null && anchors.none { it.led == selectedLed }) selectedLed = null
+        nextLed = firstMissing()
+        persist()
+        message = "Убрано сомнительных точек: $bad. Положения достроены по соседям"
+    }
+
+    private fun firstMissing(): Int {
+        val n = settings.ledCount
+        val have = anchors.mapTo(HashSet()) { it.led }
+        return (0 until n).firstOrNull { it !in have } ?: n
+    }
+
     fun changeNextLed(v: Int) {
         nextLed = v.coerceIn(0, max(settings.ledCount - 1, 0))
     }
@@ -176,6 +227,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             port = s.port.coerceIn(1, 65535),
             ledCount = s.ledCount.coerceIn(1, GtProtocol.MAX_LEDS),
             intervalMs = s.intervalMs.coerceIn(60, 1000),
+            scanSlotMs = s.scanSlotMs.coerceIn(40, 250),
+            scanBri = s.scanBri.coerceIn(1, 255),
         )
         settings = fixed
         prefs.saveSettings(fixed)
@@ -184,6 +237,133 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun persist() = prefs.saveProject(imageUri?.toString(), anchors, nextLed)
+
+    // ---------- скан камерой ----------
+
+    /** Проверяет ленту (число светодиодов, версию протокола скана) и открывает камеру. */
+    fun startScanFlow() {
+        if (scanChecking || sending || processing) return
+        val s = settings
+        viewModelScope.launch {
+            scanChecking = true
+            try {
+                val (count, version) = withContext(Dispatchers.IO) {
+                    val client = TwinkClient(s.host, s.port)
+                    val c = client.queryLedCount()
+                    Thread.sleep(80) // прошивка отбрасывает пакеты, пришедшие раньше 50 мс после предыдущего
+                    c to client.queryScanVersion()
+                }
+                when {
+                    version == null ->
+                        message = "Прошивка ленты не поддерживает быстрый скан. Обновите её по OTA или расставляйте точки вручную"
+                    version != SCAN_PROTOCOL ->
+                        message = "Неизвестная версия протокола скана ($version). Обновите приложение или прошивку"
+                    count > GtProtocol.MAX_LEDS ->
+                        message = "На ленте $count светодиодов, приложение работает максимум с ${GtProtocol.MAX_LEDS}"
+                    else -> {
+                        if (count != s.ledCount) {
+                            updateSettings(settings.copy(ledCount = count))
+                            message = "Число светодиодов взято с ленты: $count"
+                        }
+                        scanScreenOpen = true
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message = describe(e, s.host, s.port)
+            } finally {
+                scanChecking = false
+            }
+        }
+    }
+
+    fun closeScanScreen() {
+        scanScreenOpen = false
+    }
+
+    /** Камера записала скан: расшифровываем и подменяем фото и точки результатом. */
+    fun finishScan(frames: ScanFrames, rotationDeg: Int) {
+        lastFrames = frames
+        lastRotation = rotationDeg
+        roi = null
+        roiMode = false
+        viewModelScope.launch { runProcessing(frames, rotationDeg, null, replaceImage = true) }
+    }
+
+    private suspend fun runProcessing(frames: ScanFrames, rotationDeg: Int, area: Roi?, replaceImage: Boolean) {
+        processing = true
+        try {
+            val n = settings.ledCount
+            val o = withContext(Dispatchers.Default) { ScanPipeline.process(frames, n, rotationDeg, area) }
+            applyOutcome(o, replaceImage, area != null)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            message = "Не удалось обработать скан: ${e.message ?: e.javaClass.simpleName}"
+        } finally {
+            processing = false
+        }
+    }
+
+    private suspend fun applyOutcome(o: ScanOutcome, replaceImage: Boolean, inRoi: Boolean) {
+        val r = o.report
+        if (o.anchors.isEmpty()) {
+            if (replaceImage) lastFrames = null
+            message = if (inRoi) "В рамке светодиоды не найдены" else
+                "Светодиоды не найдены. Проверьте: вся лента в кадре, свет приглушён, телефон неподвижен"
+            return
+        }
+        if (replaceImage) {
+            val bmp = Bitmap.createBitmap(o.displayArgb, o.width, o.height, Bitmap.Config.ARGB_8888)
+            val file = File(getApplication<Application>().filesDir, "scan_frame.png")
+            withContext(Dispatchers.IO) { file.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+            image = bmp.asImageBitmap()
+            imageUri = Uri.fromFile(file)
+            imageIsScan = true
+        }
+        anchors = o.anchors.sortedBy { it.led }
+        selectedLed = null
+        nextLed = firstMissing()
+        persist()
+        message = buildString {
+            append("Найдено ${r.found} из ${r.ledCount}")
+            if (r.doubtful > 0) append(", сомнительных ${r.doubtful}")
+            if (r.rejected > 0) append(", отброшено выбросов ${r.rejected}")
+            append(". Остальные достроены по соседям")
+        }
+    }
+
+    // рамка «искать только здесь»
+
+    fun startRoi() {
+        if (hasScanFrames && !processing) roiMode = true
+    }
+
+    fun setRoi(r: Roi) {
+        roi = r
+    }
+
+    fun cancelRoi() {
+        roiMode = false
+        // рамка, которая уже применена, остаётся: её убирает resetRoi
+    }
+
+    /** Повторяет расшифровку тех же кадров, но только внутри рамки. Точки заменяются результатом. */
+    fun applyRoi() {
+        val area = roi ?: return
+        val f = lastFrames ?: return
+        roiMode = false
+        viewModelScope.launch { runProcessing(f, lastRotation, area, replaceImage = false) }
+    }
+
+    /** Убирает рамку и расшифровывает те же кадры целиком. */
+    fun resetRoi() {
+        val f = lastFrames
+        roi = null
+        roiMode = false
+        if (f != null) viewModelScope.launch { runProcessing(f, lastRotation, null, replaceImage = false) }
+    }
 
     // ---------- лента ----------
 
@@ -249,5 +429,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val MAX_IMAGE_SIDE = 2560
+        /** Версия протокола скана, с которой работает приложение (SCAN_VERSION в parsing.ino). */
+        const val SCAN_PROTOCOL = 1
     }
 }
