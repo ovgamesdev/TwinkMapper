@@ -31,16 +31,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,7 +55,6 @@ import app.twinkmapper.data.Settings
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(vm: MainViewModel) {
-    val snackbar = remember { SnackbarHostState() }
     var showSettings by remember { mutableStateOf(false) }
     var confirmOpen by remember { mutableStateOf(false) }
     var confirmScan by remember { mutableStateOf(false) }
@@ -69,14 +64,6 @@ fun MainScreen(vm: MainViewModel) {
         if (uri != null) vm.openImage(uri)
     }
     val openPicker = { picker.launch(arrayOf("image/*")) }
-
-    val msg = vm.message
-    LaunchedEffect(msg) {
-        if (msg != null) {
-            snackbar.showSnackbar(msg, duration = SnackbarDuration.Long)
-            vm.messageShown()
-        }
-    }
 
     BackHandler(enabled = vm.editorFullscreen && !vm.scanScreenOpen) { vm.editorFullscreen = false }
 
@@ -101,7 +88,6 @@ fun MainScreen(vm: MainViewModel) {
                     )
                 }
             },
-            snackbarHost = { SnackbarHost(snackbar) },
         ) { padding ->
             Column(Modifier.padding(padding).fillMaxSize()) {
                 if (!vm.editorFullscreen) StripBar(vm, Modifier.padding(horizontal = 12.dp))

@@ -19,12 +19,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import app.twinkmapper.MainViewModel
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
 
 private const val TAB_CONFIG = 0
 private const val TAB_EFFECTS = 1
@@ -40,12 +43,13 @@ fun RootScreen(vm: MainViewModel) {
     var tab by rememberSaveable { mutableStateOf(TAB_CONFIG) }
     val snackbar = remember { SnackbarHostState() }
 
-    // Сообщения на вкладке карты показывает сам экран карты (там свой Snackbar), на остальных вкладках — этот.
-    val msg = vm.message
-    LaunchedEffect(msg, tab) {
-        if (msg != null && tab != TAB_MAP) {
-            snackbar.showSnackbar(msg, duration = SnackbarDuration.Long)
+    // Один хост сообщений на все вкладки. Сообщение забирается из vm сразу, как только его начали показывать,
+    // а эффект не зависит от вкладки: при переключении вкладок сообщение не мигает, не перезапускает
+    // таймер и не всплывает повторно. Новое сообщение заменяет текущее.
+    LaunchedEffect(Unit) {
+        snapshotFlow { vm.message }.filterNotNull().collectLatest { msg ->
             vm.messageShown()
+            snackbar.showSnackbar(msg, duration = SnackbarDuration.Long)
         }
     }
 
