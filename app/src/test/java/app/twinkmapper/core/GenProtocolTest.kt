@@ -118,7 +118,7 @@ class GenProtocolTest {
         assertArrayEquals(byteArrayOf(71, 84, 4, 0, 27), GtProtocol.selectEffect(27, GtEffects.TOTAL))
         // без генератора номер выше встроенных обрезается: старая прошивка вышла бы за массив эффектов
         assertArrayEquals(byteArrayOf(71, 84, 4, 0, 21), GtProtocol.selectEffect(27))
-        val withCurrent = byteArrayOf(71, 84, 1, 1, 23, 1, 200, 0, 1, 5, 0, 30, 25)
+        val withCurrent = intArrayOf(71, 84, 1, 1, 23, 1, 200, 0, 1, 5, 0, 30, 25).map { it.toByte() }.toByteArray()
         assertEquals(25, GtProtocol.parseConfig(withCurrent, withCurrent.size)!!.currentEffect)
     }
 }
