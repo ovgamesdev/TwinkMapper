@@ -47,6 +47,22 @@ class TwinkClient(private val host: String, private val port: Int = GtProtocol.D
         request(GtProtocol.requestSettings(), attempts, timeoutMs, GtProtocol::parseLedCount)
             ?: throw NoReplyException(host, port)
 
+    /** Все настройки ленты. */
+    fun queryConfig(attempts: Int = 3, timeoutMs: Int = 700): DeviceConfig =
+        request(GtProtocol.requestSettings(), attempts, timeoutMs, GtProtocol::parseConfig)
+            ?: throw NoReplyException(host, port)
+
+    /** Показывает эффект [index] на ленте и возвращает его параметры. */
+    fun queryEffect(index: Int, attempts: Int = 3, timeoutMs: Int = 700): EffectParams =
+        request(GtProtocol.selectEffect(index), attempts, timeoutMs, GtProtocol::parseEffect)
+            ?: throw NoReplyException(host, port)
+
+    /** Отправляет одну команду без ожидания ответа. */
+    fun send(packet: ByteArray) {
+        val addr = InetAddress.getByName(host)
+        DatagramSocket().use { s -> send(s, addr, packet) }
+    }
+
     /** Версия протокола быстрого скана в прошивке; null — прошивка старая (или лента не ответила). */
     fun queryScanVersion(attempts: Int = 2, timeoutMs: Int = 600): Int? =
         request(GtProtocol.scanVersionQuery(), attempts, timeoutMs, GtProtocol::parseScanVersion)

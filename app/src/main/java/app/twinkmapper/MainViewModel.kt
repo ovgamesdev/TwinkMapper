@@ -60,6 +60,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var message by mutableStateOf<String?>(null)
         private set
 
+    /** Управление лентой: поиск, настройки, эффекты (вкладки «Лента» и «Эффекты»). */
+    val device = DeviceController(
+        scope = viewModelScope,
+        host = { settings.host },
+        port = { settings.port },
+        onHost = { if (it != settings.host) updateSettings(settings.copy(host = it)) },
+        onLedCount = { if (it != settings.ledCount) updateSettings(settings.copy(ledCount = it)) },
+        onMessage = { message = it },
+    )
+
     /** Открыт экран камеры. */
     var scanScreenOpen by mutableStateOf(false)
         private set

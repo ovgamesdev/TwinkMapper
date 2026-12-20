@@ -59,10 +59,92 @@ object GtProtocol {
         return reply[4].toInt() and 0xFF
     }
 
+    // ---------- поиск, настройки и эффекты (как в оригинальном приложении на Processing) ----------
+
+    /** Поиск лент: широковещательный запрос, каждая лента отвечает пакетом (0, последний октет IP). */
+    fun discover() = pkt(0)
+
+    fun setPower(on: Boolean) = pkt(2, 1, if (on) 1 else 0)
+    fun setBrightness(v: Int) = pkt(2, 2, v.coerceIn(0, 255))
+    fun setAutoSwitch(on: Boolean) = pkt(2, 3, if (on) 1 else 0)
+    fun setRandomSwitch(on: Boolean) = pkt(2, 4, if (on) 1 else 0)
+    fun setSwitchPeriod(minutes: Int) = pkt(2, 5, minutes.coerceIn(1, 10))
+
+    /** Переключить на следующий эффект. */
+    fun nextEffect() = pkt(2, 6)
+    fun setOffTimerEnabled(on: Boolean) = pkt(2, 7, if (on) 1 else 0)
+    fun setOffTimerMinutes(minutes: Int) = pkt(2, 8, minutes.coerceIn(1, 240))
+
+    /** Показать эффект [index] на ленте; в ответ лента присылает его избранное, масштаб и скорость. */
+    fun selectEffect(index: Int) = pkt(4, 0, index.coerceIn(0, GtEffects.COUNT - 1))
+
+    /** Параметры выбранного (последним [selectEffect]) эффекта. */
+    fun setFavorite(on: Boolean) = pkt(4, 1, if (on) 1 else 0)
+    fun setScale(v: Int) = pkt(4, 2, v.coerceIn(0, 255))
+    fun setSpeed(v: Int) = pkt(4, 3, v.coerceIn(0, 255))
+
+    private fun isReply(b: ByteArray, len: Int, type: Int, minLen: Int): Boolean =
+        len >= minLen && b[0] == 'G'.code.toByte() && b[1] == 'T'.code.toByte() && b[2].toInt() == type
+
+    /** Это ответ на [discover]. IP ленты берётся из адреса отправителя датаграммы. */
+    fun parseDiscoveryReply(reply: ByteArray, len: Int): Boolean = isReply(reply, len, 0, 4)
+
+    /** Полный ответ на [requestSettings] (10 байт данных, parsing.ino, case 1). */
+    fun parseConfig(reply: ByteArray, len: Int): DeviceConfig? {
+        if (!isReply(reply, len, 1, 12)) return null
+        fun u(i: Int) = reply[i].toInt() and 0xFF
+        return DeviceConfig(
+            ledCount = u(3) * 100 + u(4),
+            power = u(5) != 0,
+            bright = u(6),
+            autoSwitch = u(7) != 0,
+            random = u(8) != 0,
+            periodMin = u(9),
+            offTimer = u(10) != 0,
+            offMinutes = u(11),
+        )
+    }
+
+    /** Ответ на [selectEffect] (parsing.ino, case 4). */
+    fun parseEffect(reply: ByteArray, len: Int): EffectParams? {
+        if (!isReply(reply, len, 4, 6)) return null
+        return EffectParams(
+            favorite = (reply[3].toInt() and 0xFF) != 0,
+            scale = reply[4].toInt() and 0xFF,
+            speed = reply[5].toInt() and 0xFF,
+        )
+    }
+
     /** Число светодиодов из ответа на [requestSettings]; null, если это не он. */
     fun parseLedCount(reply: ByteArray, len: Int): Int? {
         if (len < 5) return null
         if (reply[0] != 'G'.code.toByte() || reply[1] != 'T'.code.toByte() || reply[2].toInt() != 1) return null
         return (reply[3].toInt() and 0xFF) * 100 + (reply[4].toInt() and 0xFF)
     }
+}
+
+/** Настройки ленты (ответ на запрос настроек). */
+data class DeviceConfig(
+    val ledCount: Int,
+    val power: Boolean,
+    val bright: Int,
+    val autoSwitch: Boolean,
+    val random: Boolean,
+    /** Период автосмены эффекта, минуты (1–10). */
+    val periodMin: Int,
+    val offTimer: Boolean,
+    /** Через сколько минут выключиться по таймеру (1–240). */
+    val offMinutes: Int,
+)
+
+/** Параметры одного эффекта. */
+data class EffectParams(val favorite: Boolean, val scale: Int, val speed: Int)
+
+/** Эффекты прошивки: ACTIVE_PALETTES (11) градиентов и столько же «шумовых» (перлин) вариантов. */
+object GtEffects {
+    private val palettes = listOf("Party", "Rainbow", "Stripe", "Sunset", "Pepsi", "Warm", "Cold", "Hot", "Pink", "Cyber", "RedWhite")
+    val names: List<String> = palettes.map { "${it}_grad" } + palettes.map { "${it}_noise" }
+    val COUNT: Int get() = names.size
+
+    fun label(index: Int): String = "$index. ${names[index.coerceIn(0, names.lastIndex)]}"
 }
