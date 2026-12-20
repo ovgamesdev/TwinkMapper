@@ -141,12 +141,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- ленты ----------
 
-    private fun setStrips(list: List<Strip>) {
+    private fun storeStrips(list: List<Strip>) {
         strips = list
         prefs.saveStrips(list)
     }
 
-    private fun updateStrip(id: String, f: (Strip) -> Strip) = setStrips(strips.map { if (it.id == id) f(it) else it })
+    private fun updateStrip(id: String, f: (Strip) -> Strip) = storeStrips(strips.map { if (it.id == id) f(it) else it })
 
     /** Делает ленту [id] активной: сохранённая карта прежней уже на диске, карта новой загружается, состояние контроллера сбрасывается. */
     private fun activate(id: String?) {
@@ -181,7 +181,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val next = StripBook.pickAfterRemove(strips, id)
         val project = prefs.loadProject(id)
         val wasActive = id == activeId
-        setStrips(strips.filter { it.id != id })
+        storeStrips(strips.filter { it.id != id })
         prefs.saveProject(id, null)
         project?.let { deleteScanFile(it.uri) }
         summaries = summaries - id
@@ -218,7 +218,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Применяет результат [StripBook.upsert]: сохраняет список и переносит карту, если лента сменила id. */
     private fun applyUpsert(r: StripBook.Upsert) {
-        setStrips(r.strips)
+        storeStrips(r.strips)
         r.rekeyedFrom?.let { old ->
             prefs.moveProject(old, r.id)
             summaries = summaries.mapKeys { if (it.key == old) r.id else it.key }
