@@ -128,6 +128,7 @@ fun ConfigScreen(vm: MainViewModel) {
             )
         }
         vm.strips.forEach { st ->
+            androidx.compose.runtime.LaunchedEffect(st.id, st.host) { vm.refreshStripState(st) }
             StripCard(
                 strip = st,
                 selected = st.id == vm.activeId,

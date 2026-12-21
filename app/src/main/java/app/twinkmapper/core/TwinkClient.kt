@@ -232,6 +232,8 @@ class TwinkClient(private val host: String, private val port: Int = GtProtocol.D
         DatagramSocket().use { send(it, InetAddress.getByName(host), GtProtocol.highlight(led)) }
     }
 
+    fun query3d(): Pair<Boolean, Int>? = request(GtProtocol.query3d(), 2, 700, GtProtocol::parse3d)
+
     /** Записывает x, y, z. Потерянные пачки досылаются, до подтверждения лента хранит прежнюю карту. */
     fun upload3d(tree: Tree3D) {
         val caps = queryIdentity()?.caps ?: throw NoReplyException(host, port)

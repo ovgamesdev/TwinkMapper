@@ -1,5 +1,8 @@
 package app.twinkmapper.ui
 
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material.icons.filled.Add
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -85,9 +88,24 @@ fun MainScreen(vm: MainViewModel) {
                     TopAppBar(
                         title = { Text(vm.active?.name?.let { "Карта: $it" } ?: "Карта светодиодов") },
                         actions = {
-                            TextButton(onClick = startScan, enabled = !vm.scanChecking && !vm.processing && !vm.sending) { Text("Скан") }
-                            TextButton(onClick = vm::openTree, enabled = !vm.scanChecking && !vm.processing && !vm.sending) { Text("Ёлка") }
-                            TextButton(onClick = { if (vm.anchors.isEmpty() && vm.tree3d == null) openPicker() else confirmOpen = true }) { Text("Фото") }
+                            var addMenu by remember { mutableStateOf(false) }
+                            val free = !vm.scanChecking && !vm.processing && !vm.sending
+                            androidx.compose.foundation.layout.Box {
+                                IconButton(onClick = { addMenu = true }, enabled = free) {
+                                    Icon(Icons.Default.Add, contentDescription = "Новая карта")
+                                }
+                                DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }) {
+                                    DropdownMenuItem(text = { Text("Скан камерой") }, onClick = { addMenu = false; startScan() })
+                                    DropdownMenuItem(text = { Text("Ёлка: скан с разных сторон") }, onClick = { addMenu = false; vm.openTree() })
+                                    DropdownMenuItem(
+                                        text = { Text("Открыть фото") },
+                                        onClick = {
+                                            addMenu = false
+                                            if (vm.anchors.isEmpty() && vm.tree3d == null) openPicker() else confirmOpen = true
+                                        },
+                                    )
+                                }
+                            }
                             IconButton(onClick = { showSettings = true }) { Icon(Icons.Default.Settings, contentDescription = "Настройки") }
                         },
                     )

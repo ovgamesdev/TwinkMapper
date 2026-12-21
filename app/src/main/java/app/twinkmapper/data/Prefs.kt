@@ -41,6 +41,11 @@ class Prefs(context: Context) {
 
     fun setSent3d(id: String, hash: Int) = sp.edit().putInt("sent3d_$id", hash).apply()
 
+    /** CRC 3D-карты, которая по словам ленты (или после отправки) сейчас на ней. */
+    fun deviceCrc(id: String): Int? = sp.getInt("devcrc_$id", -1).takeIf { it >= 0 }
+
+    fun setDeviceCrc(id: String, crc: Int) = sp.edit().putInt("devcrc_$id", crc).apply()
+
     // ---------- общие настройки ----------
 
     fun loadSettings(): Settings {

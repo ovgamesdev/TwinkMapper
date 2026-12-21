@@ -26,6 +26,7 @@ import app.twinkmapper.core.ScanFrames
 import app.twinkmapper.core.ScanOutcome
 import app.twinkmapper.core.ScanPipeline
 import app.twinkmapper.core.Strip
+import app.twinkmapper.core.DevPt
 import app.twinkmapper.core.History
 import app.twinkmapper.core.Tree3D
 import app.twinkmapper.core.TreeMerge
@@ -807,6 +808,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return prefs.uploaded(id)
     }
 
+    private fun crcOf(model: Tree3D) = GtProtocol.xyCrc16(
+        GtProtocol.xyBytes(model.points.map { DevPt(it.x, it.y) }) + ByteArray(model.points.size) { model.points[it].z.toByte() },
+    )
+
+    /** Спрашивает ленту, что на ней; старая прошивка не ответит, тогда остаётся память телефона. */
+    suspend fun refreshStripState(strip: Strip) {
+        val state = withContext(Dispatchers.IO) {
+            runCatching { TwinkClient(strip.host, strip.port).query3d() }.getOrNull()
+        } ?: return
+        val (on, crc) = state
+        if (on) {
+            prefs.setDeviceCrc(strip.id, crc)
+            markUploaded(strip.id, "3d")
+        } else if (prefs.uploaded(strip.id) == "3d") {
+            markUploaded(strip.id, "flat")
+        }
+    }
+
     /** Строка о карте для ленты с 3D; null - на ленте не 3D, показывается плоская карта. */
     fun map3dLine(id: String): String? {
         if (uploadedKind(id) != "3d") return null
@@ -814,11 +833,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val name = "tree3d_" + id.filter { it.isLetterOrDigit() } + ".txt"
             Tree3D.decode(File(getApplication<Application>().filesDir, name).readText())
         }.getOrNull()
+        val device = prefs.deviceCrc(id)
         val sent = prefs.sent3d(id)
         return when {
             model == null -> "3D-модель в приложении не сохранена"
-            sent == null || sent == model.encode().hashCode() -> "Карта 3D: ${model.points.size} точек · отправлена на ленту"
-            else -> "Карта 3D: ${model.points.size} точек · изменения не отправлены"
+            if (device != null) device == crcOf(model) else sent == null || sent == model.encode().hashCode() -> "Карта 3D: ${model.points.size} точек · отправлена на ленту"
+            else -> "Карта 3D: ${model.points.size} точек · отличается от той, что на ленте"
         }
     }
 
@@ -835,6 +855,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             message = try {
                 withContext(Dispatchers.IO) { TwinkClient(strip.host, strip.port).upload3d(model) }
                 prefs.setSent3d(strip.id, model.encode().hashCode())
+                prefs.setDeviceCrc(strip.id, crcOf(model))
                 markUploaded(strip.id, "3d")
                 if (activeId == strip.id) persist() // плоская карта на ленте больше не актуальна
                 "3D-карта записана на ленту"

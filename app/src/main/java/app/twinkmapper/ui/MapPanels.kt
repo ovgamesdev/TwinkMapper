@@ -1,5 +1,14 @@
 package app.twinkmapper.ui
 
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -42,7 +51,7 @@ fun MapPanel(vm: MainViewModel, camera: Camera3D, onScan: () -> Unit) {
             onDismiss = { confirmFlat = false },
         )
     }
-    Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+    Column(Modifier.padding(horizontal = 12.dp)) {
         val led = vm.selectedLed
         LaunchedEffect(vm.highlightOn, led, strip.id) {
             if (!vm.highlightOn) return@LaunchedEffect
@@ -53,27 +62,35 @@ fun MapPanel(vm: MainViewModel, camera: Camera3D, onScan: () -> Unit) {
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = vm.highlightOn, onClick = vm::toggleHighlight, label = { Text("Подсветка на ёлке") })
-            if (led != null) Text("Светодиод №$led")
-        }
-        if (tree != null && vm.image != null && !vm.editing) {
-            TextButton(onClick = { vm.photoView = !vm.photoView }) { Text(if (show3d) "Показать фото" else "Показать 3D") }
+            FilterChip(selected = vm.highlightOn, onClick = vm::toggleHighlight, label = { Text("Подсветка") })
+            Text(led?.let { "№$it" } ?: "", Modifier.weight(1f))
+            if (!vm.editing && tree != null && vm.image != null) {
+                TextButton(onClick = { vm.photoView = !vm.photoView }) { Text(if (show3d) "Фото" else "3D") }
+            }
         }
         if (vm.editing) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            var menu by remember { mutableStateOf(false) }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedButton(onClick = vm::undo, enabled = vm.canUndo) { Text("Отменить") }
                 OutlinedButton(onClick = vm::redo, enabled = vm.canRedo) { Text("Вернуть") }
-                Button(onClick = { vm.finishEdit() }) { Text("Готово") }
-            }
-            TextButton(onClick = vm::revertEdit, enabled = vm.canUndo) { Text("Выйти без изменений") }
-            if (show3d) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { camera.set(0f, 0f) }) { Text("Спереди") }
-                    OutlinedButton(onClick = { camera.set(1.5708f, 0f) }) { Text("Сбоку") }
-                    OutlinedButton(onClick = { camera.set(0f, 1.5708f) }) { Text("Сверху") }
+                Button(onClick = { vm.finishEdit() }, modifier = Modifier.weight(1f)) { Text("Готово") }
+                Box {
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "Ещё") }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Выйти без изменений") },
+                            enabled = vm.canUndo,
+                            onClick = { menu = false; vm.revertEdit() },
+                        )
+                    }
                 }
-                OutlinedButton(onClick = vm::placeBetween, enabled = vm.selectedLed != null, modifier = Modifier.fillMaxWidth()) {
-                    Text("Поставить между соседями")
+            }
+            if (show3d) {
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    TextButton(onClick = vm::placeBetween, enabled = led != null) { Text("Между соседями") }
+                    TextButton(onClick = { camera.set(0f, 0f) }) { Text("Спереди") }
+                    TextButton(onClick = { camera.set(1.5708f, 0f) }) { Text("Сбоку") }
+                    TextButton(onClick = { camera.set(0f, 1.5708f) }) { Text("Сверху") }
                 }
             } else {
                 BottomPanel(vm, onScan)

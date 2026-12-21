@@ -122,6 +122,16 @@ object GtProtocol {
     /** Бит возможностей: прошивка умеет подсвечивать один светодиод. */
     const val CAP_HIGHLIGHT = 8
 
+    /** Спросить, залито ли 3D (прошивка с битом возможностей 16; старая молчит). */
+    fun query3d() = pkt(3, 10)
+
+    /** Ответ на [query3d]: (залито ли 3D, CRC карты на ленте); null - не тот ответ. */
+    fun parse3d(reply: ByteArray, len: Int): Pair<Boolean, Int>? {
+        if (!isReply(reply, len, 3, 7) || reply[3].toInt() != 10) return null
+        fun u(i: Int) = reply[i].toInt() and 0xFF
+        return (u(4) != 0) to ((u(5) shl 8) or u(6))
+    }
+
     /** Зажечь только светодиод [led]; null - выключить подсветку. */
     fun highlight(led: Int?) = pkt(3, 9, ((led ?: 0) shr 8) and 0xFF, (led ?: 0) and 0xFF, if (led == null) 0 else 1)
 
