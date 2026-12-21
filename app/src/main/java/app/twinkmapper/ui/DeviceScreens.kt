@@ -120,6 +120,7 @@ fun ConfigScreen(vm: MainViewModel) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("GyverTwink", style = MaterialTheme.typography.headlineSmall)
+        androidx.compose.material3.TextButton(onClick = { vm.helpOpen = true }) { Text("Инструкция для новичков") }
 
         if (vm.strips.isEmpty()) {
             Text(

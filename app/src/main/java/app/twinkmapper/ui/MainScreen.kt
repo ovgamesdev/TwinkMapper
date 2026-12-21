@@ -95,6 +95,7 @@ fun MainScreen(vm: MainViewModel) {
                                     Icon(Icons.Default.Add, contentDescription = "Новая карта")
                                 }
                                 DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }) {
+                                    DropdownMenuItem(text = { Text("Инструкция") }, onClick = { addMenu = false; vm.helpOpen = true })
                                     DropdownMenuItem(text = { Text("Скан камерой") }, onClick = { addMenu = false; startScan() })
                                     DropdownMenuItem(text = { Text("Ёлка: скан с разных сторон") }, onClick = { addMenu = false; vm.openTree() })
                                     DropdownMenuItem(

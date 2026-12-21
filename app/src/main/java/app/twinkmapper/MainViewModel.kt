@@ -666,8 +666,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- скан камерой ----------
 
     /** Проверяет ленту (число светодиодов, версию протокола скана) и открывает камеру. */
+    var scanSetupOpen by mutableStateOf(false)
+    var helpOpen by mutableStateOf(false)
+
+    fun confirmScanSetup(bri: Int) {
+        scanSetupOpen = false
+        updateSettings(settings.copy(scanBri = bri, scanSetupDone = true))
+        startScanFlow()
+    }
+
+    fun closeHelp() {
+        helpOpen = false
+        if (!settings.helpSeen) updateSettings(settings.copy(helpSeen = true))
+    }
+
     fun startScanFlow() {
         if (scanChecking || sending || processing) return
+        if (active != null && !settings.scanSetupDone) {
+            scanSetupOpen = true
+            return
+        }
         val s = active ?: run {
             message = "Сначала выберите ленту на вкладке «Лента»"
             return

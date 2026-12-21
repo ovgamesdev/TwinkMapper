@@ -59,6 +59,10 @@ fun RootScreen(vm: MainViewModel) {
         tab = new
     }
 
+    // инструкция открывается сама при первом запуске
+    if (vm.helpOpen || !vm.settings.helpSeen) HelpDialog(vm::closeHelp)
+    if (vm.scanSetupOpen) ScanSetupDialog(vm)
+
     Scaffold(
         bottomBar = {
             if (!vm.scanScreenOpen && !(tab == TAB_MAP && vm.treeOpen) && !(tab == TAB_MAP && vm.editorFullscreen && vm.active != null)) {

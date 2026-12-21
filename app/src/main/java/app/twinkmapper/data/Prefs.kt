@@ -12,12 +12,16 @@ data class Settings(
     /** Пауза между UDP-пакетами, мс. Меньше 60 прошивка начинает терять пакеты. */
     val intervalMs: Int = 100,
     /** true — «вверх» на фото соответствует большему Y. */
-    val flipY: Boolean = true,
+    val flipY: Boolean = false,
     val step: Int = 1,
     /** Длительность одного слота быстрого скана, мс (прошивка ограничивает 40–250). */
     val scanSlotMs: Int = 100,
     /** Яркость ленты во время скана, 1–255. */
-    val scanBri: Int = 80,
+    val scanBri: Int = 2,
+    /** Пользователь уже выбрал яркость скана. */
+    val scanSetupDone: Boolean = false,
+    /** Инструкция уже показывалась. */
+    val helpSeen: Boolean = false,
 )
 
 /**
@@ -56,6 +60,8 @@ class Prefs(context: Context) {
             step = sp.getInt("step", d.step),
             scanSlotMs = sp.getInt("scanSlotMs", d.scanSlotMs),
             scanBri = sp.getInt("scanBri", d.scanBri),
+            scanSetupDone = sp.getBoolean("scanSetupDone", d.scanSetupDone),
+            helpSeen = sp.getBoolean("helpSeen", d.helpSeen),
         )
     }
 
@@ -63,6 +69,7 @@ class Prefs(context: Context) {
         sp.edit()
             .putInt("intervalMs", s.intervalMs).putBoolean("flipY", s.flipY).putInt("step", s.step)
             .putInt("scanSlotMs", s.scanSlotMs).putInt("scanBri", s.scanBri)
+            .putBoolean("scanSetupDone", s.scanSetupDone).putBoolean("helpSeen", s.helpSeen)
             .apply()
     }
 
