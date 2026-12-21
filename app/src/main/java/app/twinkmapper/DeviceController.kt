@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.twinkmapper.core.EffectsCache
 import app.twinkmapper.core.ConfigSync
 import app.twinkmapper.core.DeviceConfig
 import app.twinkmapper.core.Discovery
@@ -78,6 +79,9 @@ class DeviceController(
     /** Число светодиодов активной ленты (всегда берётся с прошивки). */
     private val onLedCount: (Int) -> Unit,
     private val onMessage: (String) -> Unit,
+    private val stripId: () -> String?,
+    private val loadCache: (String) -> String?,
+    private val saveCache: (String, String) -> Unit,
 ) {
     var searching by mutableStateOf(false)
         private set
@@ -89,6 +93,16 @@ class DeviceController(
         private set
     var effect by mutableStateOf<EffectParams?>(null)
         private set
+
+    /** false - [effect] взят из кэша или ещё не пришёл: менять его нельзя. */
+    var effectFresh by mutableStateOf(false)
+        private set
+    private var globalsFresh = false
+    private var userFxFresh = false
+
+    private var cache = EffectsCache()
+    private var cacheId: String? = null
+    private var lastConfigMs = 0L
 
     /** Общие масштаб и скорость эффектов; null — прошивка без них или ещё не загружены. */
     var globals by mutableStateOf<GlobalEffectParams?>(null)
@@ -149,6 +163,7 @@ class DeviceController(
     fun autoConnect() {
         if (autoTried || config != null) return
         autoTried = true
+        restoreCache()
         if (host().isBlank()) search() else load(searchOnFail = true)
     }
 
@@ -157,6 +172,7 @@ class DeviceController(
      * Подключение к новой — отдельным [refresh].
      */
     fun reset() {
+        saveEffects()   // пока состояние ещё принадлежит прежней ленте
         epoch++
         synchronized(pending) { pending.clear() }
         verifyJob?.cancel()
@@ -169,6 +185,37 @@ class DeviceController(
         editorBusy = false
         schedule = null
         loading = false
+        effectFresh = false
+        globalsFresh = false
+        userFxFresh = false
+        lastConfigMs = 0L
+        restoreCache()
+    }
+
+    private fun restoreCache() {
+        cacheId = stripId()
+        cache = EffectsCache.decode(cacheId?.let(loadCache))
+        effectIndex = cache.index
+        globals = cache.globals
+        userFx = cache.slots?.let { GenInfo(cache.genVersion, it) }
+        effect = cached(effectIndex)
+    }
+
+    private fun cached(index: Int): EffectParams? =
+        cache.params[index]?.let { p -> globals?.let { p.withGlobal(it, index) } ?: p }
+
+    /** Запоминает то, что сейчас известно об эффектах активной ленты. */
+    fun saveEffects() {
+        val id = cacheId ?: return
+        val e = effect
+        cache = cache.copy(
+            index = effectIndex,
+            params = if (e != null) cache.params + (effectIndex to e) else cache.params,
+            globals = globals ?: cache.globals,
+            genVersion = userFx?.version ?: cache.genVersion,
+            slots = userFx?.slots ?: cache.slots,
+        )
+        saveCache(id, cache.encode())
     }
 
     /** Запрашивает настройки у ленты по текущему IP. */
@@ -185,8 +232,12 @@ class DeviceController(
                 val c = net { TwinkClient(h, p).queryConfig() }
                 if (gen != epoch) return@launch
                 config = c
+                lastConfigMs = SystemClock.elapsedRealtime()
                 c.currentEffect?.let { effectIndex = it }
                 onLedCount(c.ledCount) // число светодиодов всегда берём с ленты, вручную его вводить не нужно
+                // сначала то, что видно на вкладке «Эффекты», потом расписание и слоты
+                selectEffect(effectIndex, commit = false)
+                loadGlobals()
                 loadSchedule()
                 loadUserEffects()
                 loadIdentity()
@@ -196,6 +247,7 @@ class DeviceController(
                 if (gen != epoch) return@launch
                 config = null
                 effect = null
+                effectFresh = false
                 userFx = null
                 schedule = null
                 if (searchOnFail) search() else onMessage(describe(e))
@@ -213,7 +265,10 @@ class DeviceController(
             val p = port()
             try {
                 val id = net { TwinkClient(h, p).queryIdentity() }
-                if (id != null && gen == epoch) onIdentity(id)
+                if (id != null && gen == epoch) {
+                    onIdentity(id)
+                    cacheId = stripId()   // по номеру чипа лента могла получить новый id
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -428,13 +483,21 @@ class DeviceController(
             try {
                 val caps = net { TwinkClient(h, p).queryGenCaps() }
                 if (caps == null || caps.version != GenEngine.VERSION) {
-                    if (gen == epoch) userFx = null
+                    if (gen == epoch) {
+                        userFx = null
+                        cache = cache.copy(slots = null)
+                        saveEffects()
+                    }
                     return@launch
                 }
                 val slots = (0 until caps.slots.coerceAtMost(GtEffects.SLOTS)).map { i ->
                     if ((caps.usedMask shr i) and 1 != 0) net { TwinkClient(h, p).queryGenSlot(i) }.effect else null
                 }
-                if (gen == epoch) userFx = GenInfo(caps.version, slots)
+                if (gen == epoch) {
+                    userFx = GenInfo(caps.version, slots)
+                    userFxFresh = true
+                    saveEffects()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -501,6 +564,8 @@ class DeviceController(
      * показываем его и подтягиваем параметры. Старая прошивка текущий эффект не сообщает, тогда берём последний выбранный.
      */
     fun openEffects() {
+        // только что подключились: эффект и общие параметры уже запрошены
+        if (SystemClock.elapsedRealtime() - lastConfigMs < CONFIG_FRESH_MS) return
         scope.launch {
             val h = host()
             val p = port()
@@ -532,7 +597,7 @@ class DeviceController(
             try {
                 val cur = net { TwinkClient(h, p).queryConfig(attempts = 1, timeoutMs = 500) }.currentEffect
                 val known = userFx?.effectCount ?: GtEffects.COUNT
-                if (gen != epoch || cur == null || cur >= known || cur == effectIndex) return@launch
+                if (gen != epoch || cur == null || cur >= known || (cur == effectIndex && effectFresh)) return@launch
                 if (SystemClock.elapsedRealtime() - lastSelectMs < SYNC_QUIET_MS) return@launch   // пока ждали, выбрали сами
                 selectEffect(cur, commit = false)
             } catch (e: CancellationException) {
@@ -555,8 +620,10 @@ class DeviceController(
                 val g = net { TwinkClient(h, p).queryGlobalParams() }
                 if (gen != epoch) return@launch
                 globals = g
+                globalsFresh = g != null
                 // эффект без своего значения мог прийти с прежними числами: приводим к общим
                 if (g != null) effect = effect?.withGlobal(g, effectIndex)
+                saveEffects()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -566,11 +633,13 @@ class DeviceController(
     }
 
     fun selectEffect(index: Int, commit: Boolean = true) {
-        val count = userFx?.effectCount ?: GtEffects.COUNT   // номера слотов шлём только прошивке с генератором
+        // номера слотов шлём только прошивке с генератором; показ параметров слота безвреден и без списка
+        val count = userFx?.effectCount ?: if (commit) GtEffects.COUNT else GtEffects.TOTAL
         val idx = index.coerceIn(0, count - 1)
         if (commit) lastSelectMs = SystemClock.elapsedRealtime()
         effectIndex = idx
-        effect = null
+        effect = cached(idx)
+        effectFresh = false
         synchronized(pending) { pending.keys.removeAll { it.startsWith("fx:") } }
         val gen = epoch
         scope.launch {
@@ -581,7 +650,9 @@ class DeviceController(
                 val e = net { if (commit) TwinkClient(h, p).queryEffect(idx) else TwinkClient(h, p).queryEffectView(idx) }
                 if (effectIndex == idx && gen == epoch) {
                     effect = e
+                    effectFresh = true
                     globals = globals?.withFavorite(idx, e.favorite) // ответ ленты точнее нашего списка
+                    saveEffects()
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -599,6 +670,10 @@ class DeviceController(
      */
     fun startEditing(slot: Int?) {
         val info = userFx ?: return
+        if (!userFxFresh) {
+            onMessage("Свои эффекты ещё читаются с ленты, подождите")
+            return
+        }
         val target = slot ?: info.slots.indexOfFirst { it == null }
         if (target < 0) {
             onMessage("Все ${info.slots.size} слотов заняты: удалите один из своих эффектов")
@@ -777,12 +852,13 @@ class DeviceController(
 
     private fun changeEffect(key: String, packet: ByteArray, edit: (EffectParams) -> EffectParams) {
         val e = effect ?: return
+        if (!effectFresh) return
         effect = edit(e)
         enqueue("fx:$key", packet)
     }
 
     fun setFavorite(on: Boolean) {
-        if (effect == null) return
+        if (effect == null || !effectFresh) return
         changeEffect("fav", GtProtocol.setFavorite(on)) { it.copy(favorite = on) }
         globals = globals?.withFavorite(effectIndex, on)
     }
@@ -827,6 +903,7 @@ class DeviceController(
 
     /** Общий масштаб градиентов ([noise] = false) или шума. Эффекты без своего значения идут за ним. */
     fun setGlobalScale(noise: Boolean, v: Int) {
+        if (!globalsFresh) return
         val g = globals ?: return
         val x = v.coerceIn(0, 255)
         val ng = if (noise) g.copy(scaleNoise = x) else g.copy(scaleGradient = x)
@@ -840,6 +917,7 @@ class DeviceController(
 
     /** Общая скорость эффектов. */
     fun setGlobalSpeed(v: Int) {
+        if (!globalsFresh) return
         val g = globals ?: return
         val ng = g.copy(speed = v.coerceIn(0, 255))
         globals = ng
@@ -852,6 +930,7 @@ class DeviceController(
      * Команды идемпотентны, но ответа не дают: шлём и сверяем с лентой, при расхождении повторяем.
      */
     fun resetGlobals() {
+        if (!globalsFresh) return
         val g = globals ?: return
         val idx = effectIndex
         val gen = epoch
@@ -889,6 +968,7 @@ class DeviceController(
      * и сверяем с лентой: спрашиваем выбранный эффект и повторяем, пока у него остаются свои значения.
      */
     fun resetAllOwn() {
+        if (!globalsFresh) return
         val g = globals ?: return
         val idx = effectIndex
         val gen = epoch
@@ -942,6 +1022,7 @@ class DeviceController(
 
         /** После ручного выбора эффекта опрос ленты молчит: ответ мог быть снят до того, как команда дошла. */
         const val SYNC_QUIET_MS = 2500L
+        const val CONFIG_FRESH_MS = 3000L
 
         /** Сколько правил показываем (в прошивке SCHED_RULES = 4). */
         const val MAX_RULES = 8

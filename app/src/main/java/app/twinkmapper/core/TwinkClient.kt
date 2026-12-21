@@ -18,13 +18,21 @@ class TwinkClient(private val host: String, private val port: Int = GtProtocol.D
     class NoReplyException(host: String, port: Int) : IOException("Нет ответа от $host:$port")
 
     /** Отправляет [packet] и ждёт ответ, который распознаёт [parse]; null, если ответа нет. */
-    private fun <T : Any> request(packet: ByteArray, attempts: Int, timeoutMs: Int, parse: (ByteArray, Int) -> T?): T? {
+    private fun <T : Any> request(packet: ByteArray, attempts: Int, timeoutMs: Int, parse: (ByteArray, Int) -> T?): T? =
+        exchange(packet, attempts, timeoutMs, fast = true, parse)
+
+    /** [fast] false - для записи в EEPROM: ответ не торопим, чтобы не писать дважды. */
+    private fun <T : Any> exchange(
+        packet: ByteArray, attempts: Int, timeoutMs: Int, fast: Boolean, parse: (ByteArray, Int) -> T?,
+    ): T? {
         val addr = InetAddress.getByName(host)
         DatagramSocket().use { s ->
             val buf = ByteArray(64)
-            repeat(attempts) {
+            repeat(attempts) { n ->
                 send(s, addr, packet)
-                val end = System.currentTimeMillis() + timeoutMs
+                // потерянный пакет повторяем быстро, дальше ждём дольше; одиночная попытка ждёт весь срок
+                val wait = if (fast && attempts > 1 && n < 2) minOf(timeoutMs, 250 * (n + 1)) else timeoutMs
+                val end = System.currentTimeMillis() + wait
                 while (true) {
                     val left = (end - System.currentTimeMillis()).toInt()
                     if (left <= 0) break
@@ -69,7 +77,7 @@ class TwinkClient(private val host: String, private val port: Int = GtProtocol.D
      * команды молчит, тогда эффект выбирается обычной командой [queryEffect].
      */
     fun queryEffectView(index: Int): EffectParams =
-        request(GtProtocol.viewEffect(index, GtEffects.TOTAL), 2, 500, GtProtocol::parseEffect) ?: queryEffect(index)
+        request(GtProtocol.viewEffect(index, GtEffects.TOTAL), 3, 700, GtProtocol::parseEffect) ?: queryEffect(index)
 
     /**
      * Команда сброса «своего» значения выбранного эффекта (4, 8 / 4, 9). Она идемпотентна, поэтому повторяется,
@@ -79,11 +87,11 @@ class TwinkClient(private val host: String, private val port: Int = GtProtocol.D
         request(packet, attempts, timeoutMs, GtProtocol::parseEffect) ?: throw NoReplyException(host, port)
 
     /** Общие масштаб и скорость эффектов; null — прошивка без них (или лента не ответила). */
-    fun queryGlobalParams(attempts: Int = 2, timeoutMs: Int = 600): GlobalEffectParams? =
+    fun queryGlobalParams(attempts: Int = 3, timeoutMs: Int = 600): GlobalEffectParams? =
         request(GtProtocol.globalParamsQuery(), attempts, timeoutMs, GtProtocol::parseGlobalParams)
 
     /** Возможности генератора эффектов; null - прошивка без генератора (или лента не ответила). */
-    fun queryGenCaps(attempts: Int = 2, timeoutMs: Int = 600): GenCaps? =
+    fun queryGenCaps(attempts: Int = 3, timeoutMs: Int = 600): GenCaps? =
         request(GtProtocol.genCapsQuery(), attempts, timeoutMs, GtProtocol::parseGenCaps)
 
     /** Слот генератора по номеру. */
@@ -94,18 +102,18 @@ class TwinkClient(private val host: String, private val port: Int = GtProtocol.D
 
     /** Записывает слот; true, если лента приняла эффект (контрольная сумма и поля сошлись). Повторная запись безвредна. */
     fun writeGenSlot(slot: Int, e: GenEffect, attempts: Int = 3, timeoutMs: Int = 700): Boolean =
-        request(GtProtocol.genWriteSlot(slot, e), attempts, timeoutMs) { b, n ->
+        exchange(GtProtocol.genWriteSlot(slot, e), attempts, timeoutMs, fast = false) { b, n ->
             GtProtocol.parseGenSlotAck(b, n, 2)?.takeIf { it.first == slot }?.second
         } ?: throw NoReplyException(host, port)
 
     /** Удаляет слот; true, если лента приняла команду. */
     fun deleteGenSlot(slot: Int, attempts: Int = 3, timeoutMs: Int = 700): Boolean =
-        request(GtProtocol.genDeleteSlot(slot), attempts, timeoutMs) { b, n ->
+        exchange(GtProtocol.genDeleteSlot(slot), attempts, timeoutMs, fast = false) { b, n ->
             GtProtocol.parseGenSlotAck(b, n, 3)?.takeIf { it.first == slot }?.second
         } ?: throw NoReplyException(host, port)
 
     /** Состояние расписания; null — прошивка без расписания (или лента не ответила). */
-    fun queryScheduleStatus(attempts: Int = 2, timeoutMs: Int = 600): ScheduleStatus? =
+    fun queryScheduleStatus(attempts: Int = 3, timeoutMs: Int = 600): ScheduleStatus? =
         request(GtProtocol.scheduleStatusQuery(), attempts, timeoutMs, GtProtocol::parseScheduleStatus)
 
     /** Правило расписания по номеру. */

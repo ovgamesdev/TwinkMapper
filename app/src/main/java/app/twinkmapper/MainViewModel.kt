@@ -131,6 +131,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         onIdentity = { onIdentity(it) },
         onLedCount = { onLedCount(it) },
         onMessage = { message = it },
+        stripId = { activeId },
+        loadCache = { prefs.loadEffects(it) },
+        saveCache = { id, text -> prefs.saveEffects(id, text) },
     )
 
     /** Открыт экран камеры. */
@@ -232,6 +235,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             activate(next)
             if (next != null) device.refresh()
         }
+        prefs.saveEffects(id, null)   // после activate: сброс контроллера мог записать кэш заново
     }
 
     /** Добавление ленты по IP (когда поиск её не видит, например другая подсеть). Число светодиодов берётся с ленты. */

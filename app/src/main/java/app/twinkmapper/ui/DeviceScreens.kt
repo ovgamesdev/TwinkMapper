@@ -307,6 +307,7 @@ private fun effectLabel(d: DeviceController, index: Int): String =
 fun EffectsScreen(vm: MainViewModel) {
     val d = vm.device
     LaunchedEffect(Unit) { d.autoConnect() }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { d.saveEffects() } }
     val connected = d.config != null
     LaunchedEffect(connected) {
         if (!connected) return@LaunchedEffect
@@ -324,7 +325,8 @@ fun EffectsScreen(vm: MainViewModel) {
     ) {
         Text("Эффекты", style = MaterialTheme.typography.headlineSmall)
         StripBar(vm)
-        if (!connected) {
+        // пока идёт подключение, показываем то, что запомнили в прошлый раз
+        if (!connected && !(d.loading && d.effect != null)) {
             Text(
                 "Нет связи с лентой. Подключитесь на вкладке «Лента».",
                 color = MaterialTheme.colorScheme.error,
@@ -429,7 +431,7 @@ fun EffectsScreen(vm: MainViewModel) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        if (e == null) {
+        if (e == null || !d.effectFresh) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
         } else {
             SwitchRow("Избранный (участвует в автосмене)", e.favorite, d::setFavorite)

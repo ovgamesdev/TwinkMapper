@@ -146,6 +146,11 @@ class Prefs(context: Context) {
         saveProject(from, null)
     }
 
+    /** Кэш эффектов ленты (см. EffectsCache); null - удалить. */
+    fun loadEffects(id: String): String? = sp.getString("fx.$id", null)
+
+    fun saveEffects(id: String, text: String?) = sp.edit().putString("fx.$id", text).apply()
+
     private fun removeProjectKeys(e: android.content.SharedPreferences.Editor, id: String) {
         e.remove("p.$id.uri").remove("p.$id.anchors").remove("p.$id.next").remove("p.$id.sent")
     }
