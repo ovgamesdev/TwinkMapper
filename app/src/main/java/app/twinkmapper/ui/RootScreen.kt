@@ -17,6 +17,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.clickable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
@@ -49,7 +50,7 @@ fun RootScreen(vm: MainViewModel) {
     LaunchedEffect(Unit) {
         snapshotFlow { vm.message }.filterNotNull().collectLatest { msg ->
             vm.messageShown()
-            snackbar.showSnackbar(msg, duration = SnackbarDuration.Long)
+            snackbar.showSnackbar(msg, withDismissAction = true, duration = SnackbarDuration.Long)
         }
     }
 
@@ -68,7 +69,8 @@ fun RootScreen(vm: MainViewModel) {
                 }
             }
         },
-        snackbarHost = { SnackbarHost(snackbar) },
+        // скрыть можно крестиком или касанием самого сообщения
+        snackbarHost = { SnackbarHost(snackbar, Modifier.clickable { snackbar.currentSnackbarData?.dismiss() }) },
     ) { padding ->
         Box(Modifier.padding(padding).consumeWindowInsets(padding)) {
             when (tab) {
