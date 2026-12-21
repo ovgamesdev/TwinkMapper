@@ -477,6 +477,14 @@ object TreeMerge {
         }
 
         removeSpikes(idx.toMutableList(), theta, h, r).forEach { known[it] = false }
+        // соседи по проводу дальше шага - явная ошибка: такие точки достраиваются заново
+        fun distance(a: Int, b: Int): Double {
+            val x = r[a] * sin(theta[a]) - r[b] * sin(theta[b])
+            val z = r[a] * cos(theta[a]) - r[b] * cos(theta[b])
+            val y = h[a] - h[b]
+            return sqrt(x * x + y * y + z * z)
+        }
+        StepCheck.outliers(idx.filter { known[it] }, ::distance).forEach { known[it] = false }
         val good = idx.filter { known[it] }
 
         // остальные: вдоль ленты по (азимут, высота); обычный шаг азимута подсказывает, сколько витков в пропуске

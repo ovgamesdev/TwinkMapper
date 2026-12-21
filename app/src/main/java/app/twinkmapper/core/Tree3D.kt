@@ -72,6 +72,20 @@ class Tree3D(val points: List<Point>) {
         Point(byteOf(127.5f + x * cos(yaw) - z * sin(yaw)), it.y, byteOf(127.5f + x * sin(yaw) + z * cos(yaw)), it.doubtful, it.filled)
     })
 
+    /** Номера i, у которых отрезок от i-1 длиннее, чем позволяет шаг ленты. */
+    fun longLinks(): Set<Int> {
+        val d = (1 until points.size).map {
+            val a = points[it - 1]
+            val b = points[it]
+            val x = (a.x - b.x).toDouble()
+            val y = (a.y - b.y).toDouble()
+            val z = (a.z - b.z).toDouble()
+            kotlin.math.sqrt(x * x + y * y + z * z)
+        }
+        val max = StepCheck.limit(d)
+        return d.indices.filter { d[it] > max }.map { it + 1 }.toSet()
+    }
+
     fun encode(): String = points.joinToString("\n") { "${it.x} ${it.y} ${it.z} ${if (it.doubtful) 1 else if (it.filled) 2 else 0}" }
 
     companion object {

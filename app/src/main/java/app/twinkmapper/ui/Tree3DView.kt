@@ -169,10 +169,12 @@ fun Tree3DView(
     ) {
         val screen = tree.project(camera.yaw, camera.pitch, mid)
         val at = places(size.width, size.height)
+        val broken = tree.longLinks()
         screen.indices.sortedBy { screen[it].depth }.forEach { i ->
             val near = ((screen[i].depth + 128f) / 256f).coerceIn(0f, 1f)
             val color = if (tree.points[i].doubtful) Color.White else Color.hsv(i * 300f / screen.size, 1f, 1f)
-            if (i > 0) drawLine(color.copy(alpha = 0.1f + 0.3f * near), at[i - 1], at[i], 1.dp.toPx())
+            if (i in broken) drawLine(Color.Red, at[i - 1], at[i], 2.5.dp.toPx())
+            else if (i > 0) drawLine(color.copy(alpha = 0.1f + 0.3f * near), at[i - 1], at[i], 1.dp.toPx())
             // достроенные - пустые кружки, измеренные - сплошные
             val dot = color.copy(alpha = 0.25f + 0.75f * near)
             val size = (1.5f + 1.5f * near).dp.toPx()

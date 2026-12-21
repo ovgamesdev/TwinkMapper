@@ -64,7 +64,10 @@ fun MapPanel(vm: MainViewModel, camera: Camera3D, onScan: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = vm.highlightOn, onClick = vm::toggleHighlight, label = { Text("Подсветка") })
             val filled = if (show3d) tree?.points?.count { it.filled } ?: 0 else 0
-            val info = if (led == null) (if (filled > 0) "○ достроено: $filled" else "")
+            val info = if (led == null) listOfNotNull(
+                    "○ $filled".takeIf { filled > 0 },
+                    tree?.takeIf { show3d }?.longLinks()?.size?.takeIf { it > 0 }?.let { "разрывов: $it" },
+                ).joinToString(" · ")
                 else "№$led" + if (show3d && tree?.points?.getOrNull(led)?.filled == true) " · достроен" else ""
             Text(info, Modifier.weight(1f))
             if (!vm.editing && tree != null && vm.image != null) {

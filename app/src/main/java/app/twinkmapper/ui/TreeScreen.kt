@@ -157,7 +157,7 @@ fun TreeScreen(vm: MainViewModel) {
                     Tree3D.from(result, vm.treeTurn.toDouble(), vm.treeMirror)
                 }
                 Tree3DView(model)
-                Text("Пустые кружки - достроенные (${model.points.count { it.filled }}), белые - сомнительные.")
+                Text("Пустые кружки - достроенные (${model.points.count { it.filled }}), белые - сомнительные. Красные отрезки длиннее шага ленты: ${model.longLinks().size}.")
                 OutlinedButton(onClick = { if (vm.tree3d == null) vm.saveTree3d() else confirmReplace = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                     Text("Сохранить 3D-модель")
                 }
