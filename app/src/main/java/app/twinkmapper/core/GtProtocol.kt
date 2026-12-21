@@ -204,7 +204,9 @@ object GtProtocol {
     fun parseGenCaps(reply: ByteArray, len: Int): GenCaps? {
         if (!isReply(reply, len, 7, 7) || reply[3].toInt() != 0) return null
         fun u(i: Int) = reply[i].toInt() and 0xFF
-        return GenCaps(version = u(4), slots = u(5), usedMask = u(6))
+        // маска занятых слотов: у прошивки на 6 слотов один байт, у прошивки на 16 слотов два (младший первым)
+        val mask = u(6) or (if (len >= 8) u(7) shl 8 else 0)
+        return GenCaps(version = u(4), slots = u(5), usedMask = mask)
     }
 
     /** Ответ на [genReadSlot]; [GenSlotReply.effect] пуст, если слот свободен или данные не разобрались. */
@@ -377,7 +379,7 @@ data class Identity(val lastOctet: Int, val chipId: Long?, val caps: Int?) {
     val disableFirst: Boolean? get() = caps?.let { (it and GtProtocol.CAP_DISABLE_FIRST) != 0 }
 }
 
-/** Возможности генератора на ленте: [usedMask] - бит s установлен, если слот s занят. */
+/** Возможности генератора на ленте: [usedMask] - бит s установлен, если слот s занят (до 16 слотов). */
 data class GenCaps(val version: Int, val slots: Int, val usedMask: Int)
 
 /** Ответ на чтение слота генератора. */
@@ -435,8 +437,8 @@ object GtEffects {
     /** Встроенных эффектов; дальше идут слоты генератора. */
     val COUNT: Int get() = names.size
 
-    /** Слотов пользовательских эффектов (GEN_SLOTS в прошивке). */
-    const val SLOTS = 6
+    /** Слотов пользовательских эффектов: сколько умеет приложение (GEN_SLOTS в прошивке, у более старой прошивки их 6). */
+    const val SLOTS = 16
 
     /** Все номера эффектов: встроенные 0..21 и слоты генератора 22..27. */
     val TOTAL: Int get() = COUNT + SLOTS

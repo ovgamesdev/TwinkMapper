@@ -90,7 +90,7 @@ fun GenEditorScreen(vm: MainViewModel) {
             style = MaterialTheme.typography.titleLarge,
             modifier = Modifier.weight(1f),
         )
-        Text("слот ${ed.slot + 1} из ${GtEffects.SLOTS}", style = MaterialTheme.typography.bodySmall)
+        Text("слот ${ed.slot + 1} из ${d.userFx?.slots?.size ?: GtEffects.SLOTS}", style = MaterialTheme.typography.bodySmall)
     }
 
     // ---------- предпросмотр ----------
