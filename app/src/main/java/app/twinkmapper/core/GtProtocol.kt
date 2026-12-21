@@ -116,6 +116,17 @@ object GtProtocol {
     /** Записать [count] светодиодов; [crc] — [xyCrc16] от [xyBytes]. */
     fun xyCommit(count: Int, crc: Int) = pkt(3, 6, (count shr 8) and 0xFF, count and 0xFF, (crc shr 8) and 0xFF, crc and 0xFF)
 
+    /** Бит возможностей: прошивка принимает x, y, z. */
+    const val CAP_3D = 4
+
+    /** Пачка z: те же номера, что и в [xyChunk]. */
+    fun zChunk(first: Int, z: ByteArray): ByteArray {
+        val cnt = minOf(XY_CHUNK, z.size - first)
+        return pkt(3, 7, (first shr 8) and 0xFF, first and 0xFF, cnt) + z.copyOfRange(first, first + cnt)
+    }
+
+    fun xyzCommit(count: Int, crc: Int) = pkt(3, 8, (count shr 8) and 0xFF, count and 0xFF, (crc shr 8) and 0xFF, crc and 0xFF)
+
     /**
      * Версия протокола пачек из ответа на [scanVersionQuery]: 0 — прошивка отвечает, но пачек не знает.
      * null — это не тот ответ.
@@ -126,8 +137,8 @@ object GtProtocol {
     }
 
     /** Ответ на [xyCommit]: статус ([XY_OK] ...) и маска пачек, которые нужно прислать заново (бит k — пачка k). */
-    fun parseXyCommit(reply: ByteArray, len: Int): XyReply? {
-        if (!isReply(reply, len, 3, 7) || reply[3].toInt() != 6) return null
+    fun parseXyCommit(reply: ByteArray, len: Int, sub: Int = 6): XyReply? {
+        if (!isReply(reply, len, 3, 7) || reply[3].toInt() != sub) return null
         fun u(i: Int) = reply[i].toInt() and 0xFF
         return XyReply(status = u(4), mask = (u(5) shl 8) or u(6))
     }

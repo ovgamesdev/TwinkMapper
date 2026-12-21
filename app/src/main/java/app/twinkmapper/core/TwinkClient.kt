@@ -211,7 +211,7 @@ class TwinkClient(private val host: String, private val port: Int = GtProtocol.D
         throw IOException("Лента не приняла координаты целиком: пакеты теряются. Проверьте Wi-Fi и отправьте заново")
     }
 
-    private fun readXyReply(s: DatagramSocket, buf: ByteArray, timeoutMs: Int): XyReply? {
+    private fun readXyReply(s: DatagramSocket, buf: ByteArray, timeoutMs: Int, sub: Int = 6): XyReply? {
         val end = System.currentTimeMillis() + timeoutMs
         while (true) {
             val left = (end - System.currentTimeMillis()).toInt()
@@ -223,8 +223,42 @@ class TwinkClient(private val host: String, private val port: Int = GtProtocol.D
             } catch (e: SocketTimeoutException) {
                 return null
             }
-            GtProtocol.parseXyCommit(buf, p.length)?.let { return it }
+            GtProtocol.parseXyCommit(buf, p.length, sub)?.let { return it }
         }
+    }
+
+    /** Записывает x, y, z. Потерянные пачки досылаются, до подтверждения лента хранит прежнюю карту. */
+    fun upload3d(tree: Tree3D) {
+        val caps = queryIdentity()?.caps ?: throw NoReplyException(host, port)
+        if (caps and GtProtocol.CAP_3D == 0) throw IOException("Прошивка не поддерживает 3D, обновите её")
+        val points = tree.points.map { DevPt(it.x, it.y) }
+        val z = ByteArray(points.size) { tree.points[it].z.toByte() }
+        val n = points.size
+        require(n in 1..GtProtocol.XY_MAX)
+        val crc = GtProtocol.xyCrc16(GtProtocol.xyBytes(points) + z)
+        val addr = InetAddress.getByName(host)
+        var pending = -1
+        DatagramSocket().use { s ->
+            val buf = ByteArray(64)
+            repeat(XY_ROUNDS) {
+                for (c in 0 until (n + GtProtocol.XY_CHUNK - 1) / GtProtocol.XY_CHUNK) {
+                    if (pending and (1 shl c) == 0) continue
+                    send(s, addr, GtProtocol.xyChunk(c * GtProtocol.XY_CHUNK, points))
+                    Thread.sleep(XY_GAP_MS)
+                    send(s, addr, GtProtocol.zChunk(c * GtProtocol.XY_CHUNK, z))
+                    Thread.sleep(XY_GAP_MS)
+                }
+                send(s, addr, GtProtocol.xyzCommit(n, crc))
+                val r = readXyReply(s, buf, XY_REPLY_MS, 8)
+                if (r?.status == GtProtocol.XY_OK) return
+                pending = when (r?.status) {
+                    null -> 0
+                    GtProtocol.XY_MISSING -> r.mask
+                    else -> -1
+                }
+            }
+        }
+        throw IOException("Лента не приняла 3D-карту. Проверьте Wi-Fi и отправьте заново")
     }
 
     /** Медленный способ для старой прошивки: штатная калибровка, по одному светодиоду за пакет. */

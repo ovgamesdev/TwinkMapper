@@ -139,6 +139,9 @@ fun TreeScreen(vm: MainViewModel) {
                 OutlinedButton(onClick = vm::saveTree3d, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                     Text("Сохранить 3D-модель")
                 }
+                Button(onClick = { vm.sendTree3d(model) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                    Text("Отправить 3D на ленту")
+                }
                 Button(onClick = vm::saveTree, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                     Text("Сохранить как карту (заменит текущую)")
                 }
@@ -147,6 +150,9 @@ fun TreeScreen(vm: MainViewModel) {
             if (result == null && saved != null) {
                 Text("Сохранённая 3D-модель", style = MaterialTheme.typography.titleMedium)
                 Tree3DView(saved)
+                Button(onClick = { vm.sendTree3d(saved) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                    Text("Отправить 3D на ленту")
+                }
             }
             TextButton(onClick = { vm.treeOpen = false }) { Text("Назад (ракурсы сохранятся)") }
         }

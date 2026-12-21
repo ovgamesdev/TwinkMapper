@@ -661,6 +661,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             .onFailure { message = "Не удалось сохранить 3D-модель: ${it.message}" }
     }
 
+    fun sendTree3d(model: Tree3D) {
+        val strip = active ?: return
+        if (processing) return
+        viewModelScope.launch {
+            processing = true
+            message = try {
+                withContext(Dispatchers.IO) { TwinkClient(strip.host, strip.port).upload3d(model) }
+                "3D-карта записана на ленту"
+            } catch (e: Exception) {
+                e.message ?: "Не удалось отправить"
+            } finally {
+                processing = false
+            }
+        }
+    }
+
     fun openTree() {
         if (treeLedCount != ledCount) clearTree()
         tree3d = runCatching { Tree3D.decode(tree3dFile().readText()) }.getOrNull()
