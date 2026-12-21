@@ -4,6 +4,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// ключ и пароль лежат вне проекта, в %USERPROFILE%\.gradle\gradle.properties
+val keystorePath = providers.gradleProperty("TWINK_KEYSTORE").orNull
+
 android {
     namespace = "app.twinkmapper"
     compileSdk = 34
@@ -16,9 +19,26 @@ android {
         versionName = "1.0"
     }
 
+    signingConfigs {
+        if (keystorePath != null) {
+            create("own") {
+                storeFile = file(keystorePath)
+                storePassword = providers.gradleProperty("TWINK_PASSWORD").get()
+                keyAlias = "twinkmapper"
+                keyPassword = storePassword
+            }
+        }
+    }
+
     buildTypes {
+        // debug и release с одной подписью ставятся поверх друг друга без потери данных
+        val own = signingConfigs.findByName("own")
+        debug {
+            if (own != null) signingConfig = own
+        }
         release {
             isMinifyEnabled = false
+            if (own != null) signingConfig = own
         }
     }
     compileOptions {
