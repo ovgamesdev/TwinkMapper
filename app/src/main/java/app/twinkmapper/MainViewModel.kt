@@ -26,6 +26,7 @@ import app.twinkmapper.core.ScanFrames
 import app.twinkmapper.core.ScanOutcome
 import app.twinkmapper.core.ScanPipeline
 import app.twinkmapper.core.Strip
+import app.twinkmapper.core.Tree3D
 import app.twinkmapper.core.TreeMerge
 import app.twinkmapper.core.TreeProjection
 import app.twinkmapper.core.TreeResult
@@ -644,8 +645,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- ёлка: несколько ракурсов ----------
 
+    /** Сохранённая 3D-модель текущей ленты. */
+    var tree3d by mutableStateOf<Tree3D?>(null)
+
+    private fun tree3dFile() = File(
+        getApplication<Application>().filesDir,
+        "tree3d_" + (activeId ?: "strip").filter { it.isLetterOrDigit() } + ".txt",
+    )
+
+    fun saveTree3d() {
+        val result = treeResult ?: return
+        val model = Tree3D.from(result, treeTurn.toDouble(), treeMirror)
+        runCatching { tree3dFile().writeText(model.encode()) }
+            .onSuccess { tree3d = model; message = "3D-модель сохранена" }
+            .onFailure { message = "Не удалось сохранить 3D-модель: ${it.message}" }
+    }
+
     fun openTree() {
         if (treeLedCount != ledCount) clearTree()
+        tree3d = runCatching { Tree3D.decode(tree3dFile().readText()) }.getOrNull()
+            ?.takeIf { it.points.size == ledCount }
         treeOpen = true
     }
 

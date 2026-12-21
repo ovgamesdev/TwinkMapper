@@ -33,6 +33,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.twinkmapper.MainViewModel
 import app.twinkmapper.core.Anchor
+import app.twinkmapper.core.Tree3D
 import app.twinkmapper.core.TreeMerge
 import app.twinkmapper.core.TreeProjection
 import kotlin.math.cos
@@ -130,9 +131,22 @@ fun TreeScreen(vm: MainViewModel) {
                         )
                     }
                 }
+                Text("3D: поворачивайте пальцем", style = MaterialTheme.typography.titleMedium)
+                val model = remember(result, vm.treeTurn, vm.treeMirror) {
+                    Tree3D.from(result, vm.treeTurn.toDouble(), vm.treeMirror)
+                }
+                Tree3DView(model)
+                OutlinedButton(onClick = vm::saveTree3d, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                    Text("Сохранить 3D-модель")
+                }
                 Button(onClick = vm::saveTree, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                     Text("Сохранить как карту (заменит текущую)")
                 }
+            }
+            val saved = vm.tree3d
+            if (result == null && saved != null) {
+                Text("Сохранённая 3D-модель", style = MaterialTheme.typography.titleMedium)
+                Tree3DView(saved)
             }
             TextButton(onClick = { vm.treeOpen = false }) { Text("Назад (ракурсы сохранятся)") }
         }
