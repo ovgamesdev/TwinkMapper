@@ -72,6 +72,8 @@ fun MainScreen(vm: MainViewModel) {
 
     if (vm.scanScreenOpen) {
         ScanScreen(vm)
+    } else if (vm.treeOpen) {
+        TreeScreen(vm)
     } else if (vm.active == null) {
         NoStripScreen(vm)
     } else {
@@ -82,6 +84,7 @@ fun MainScreen(vm: MainViewModel) {
                         title = { Text(vm.active?.name?.let { "Карта: $it" } ?: "Карта светодиодов") },
                         actions = {
                             TextButton(onClick = startScan, enabled = !vm.scanChecking && !vm.processing && !vm.sending) { Text("Скан") }
+                            TextButton(onClick = vm::openTree, enabled = !vm.scanChecking && !vm.processing && !vm.sending) { Text("Ёлка") }
                             TextButton(onClick = { if (vm.anchors.isEmpty()) openPicker() else confirmOpen = true }) { Text("Фото") }
                             IconButton(onClick = { showSettings = true }) { Icon(Icons.Default.Settings, contentDescription = "Настройки") }
                         },
@@ -101,6 +104,7 @@ fun MainScreen(vm: MainViewModel) {
                             Text("Отсканируйте ленту камерой или откройте фото гирлянды, где видны все светодиоды", textAlign = TextAlign.Center)
                             Button(onClick = startScan, enabled = !vm.scanChecking) { Text("Скан камерой") }
                             OutlinedButton(onClick = openPicker) { Text("Открыть фото") }
+                            OutlinedButton(onClick = vm::openTree) { Text("Ёлка: скан с нескольких сторон") }
                         }
                     } else {
                         PhotoCanvas(

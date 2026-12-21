@@ -1,0 +1,117 @@
+package app.twinkmapper.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import app.twinkmapper.MainViewModel
+import app.twinkmapper.core.Anchor
+import app.twinkmapper.core.TreeMerge
+import app.twinkmapper.core.TreeProjection
+import kotlin.math.roundToInt
+
+/** Мастер «Ёлка»: сканы с нескольких сторон, сшивка и выбор плоской карты. */
+@Composable
+fun TreeScreen(vm: MainViewModel) {
+    BackHandler { vm.treeOpen = false }
+    val result = vm.treeResult
+    val busy = vm.processing || vm.scanChecking
+
+    Surface(Modifier.fillMaxSize()) {
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("Ёлка: скан с нескольких сторон", style = MaterialTheme.typography.titleLarge)
+            Text(
+                "Снимите 4 ракурса: после каждого переставьте телефон на четверть круга вокруг ёлки, " +
+                    "примерно на той же высоте и расстоянии (лучше 2–3 м). Ёлку не двигайте.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            vm.treeViews.forEachIndexed { i, view ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Ракурс ${i + 1}: найдено ${view.anchors.size} из ${vm.ledCount}", Modifier.weight(1f))
+                    TextButton(onClick = { vm.removeTreeView(i) }, enabled = !busy) { Text("Удалить") }
+                }
+            }
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            OutlinedButton(onClick = vm::startScanFlow, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                Text("Снять ракурс ${vm.treeViews.size + 1}")
+            }
+            if (result == null) {
+                Button(onClick = vm::buildTree, enabled = vm.treeViews.size >= 3 && !busy, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (vm.treeViews.size < 3) "Нужно минимум 3 ракурса" else "Собрать карту")
+                }
+            } else {
+                val r = result.report
+                Text(
+                    "Найдено ${r.seen} из ${r.ledCount}, в двух ракурсах и больше: ${r.seenTwice}. " +
+                        "Достроено: ${r.filled}, сомнительных: ${r.doubtful}.",
+                )
+                Text(
+                    "Камеры: " + r.viewAnglesDeg.joinToString { "${it.roundToInt()}°" } +
+                        ". Если углы не похожи на ваш обход, переснимите ракурсы.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = vm.treeMode == TreeProjection.PROJECT,
+                        onClick = { vm.treeMode = TreeProjection.PROJECT },
+                        label = { Text("Вид сбоку") },
+                    )
+                    FilterChip(
+                        selected = vm.treeMode == TreeProjection.UNWRAP,
+                        onClick = { vm.treeMode = TreeProjection.UNWRAP },
+                        label = { Text("Развёртка") },
+                    )
+                }
+                Text(
+                    (if (vm.treeMode == TreeProjection.PROJECT) "Передняя сторона: " else "Шов развёртки: ") + "${vm.treeTurn.roundToInt()}°",
+                )
+                Slider(value = vm.treeTurn, onValueChange = { vm.treeTurn = it }, valueRange = 0f..360f)
+
+                val map = remember(result, vm.treeMode, vm.treeTurn) { TreeMerge.layout(result, vm.treeMode, vm.treeTurn.toDouble()) }
+                Canvas(
+                    Modifier.align(Alignment.CenterHorizontally).height(320.dp)
+                        .aspectRatio(map.width.toFloat() / map.height, matchHeightConstraintsFirst = true)
+                        .background(Color(0xFF101418)),
+                ) {
+                    map.anchors.forEach {
+                        // цвет идёт по номеру светодиода: спираль ленты должна читаться снизу вверх или сверху вниз
+                        val color = if (it.kind == Anchor.DOUBTFUL) Color.White else Color.hsv(it.led * 300f / map.anchors.size, 1f, 1f)
+                        drawCircle(color, radius = 2.5.dp.toPx(), center = Offset(it.x * size.width, it.y * size.height))
+                    }
+                }
+                Button(onClick = vm::saveTree, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                    Text("Сохранить как карту (заменит текущую)")
+                }
+            }
+            TextButton(onClick = { vm.treeOpen = false }) { Text("Назад (ракурсы сохранятся)") }
+        }
+    }
+}

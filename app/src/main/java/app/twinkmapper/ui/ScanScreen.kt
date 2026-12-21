@@ -110,6 +110,9 @@ fun ScanScreen(vm: MainViewModel) {
 
             Surface(tonalElevation = 3.dp) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (vm.treeOpen) {
+                        Text("Ракурс №${vm.treeViews.size + 1}: ёлка целиком в кадре.", style = MaterialTheme.typography.titleMedium)
+                    }
                     Text(
                         "Поставьте телефон на подставку: вся лента в кадре, свет в комнате приглушён. " +
                             "Во время скана (около 3 секунд) лента мигает, не двигайте телефон.",

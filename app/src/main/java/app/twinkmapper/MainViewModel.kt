@@ -26,6 +26,10 @@ import app.twinkmapper.core.ScanFrames
 import app.twinkmapper.core.ScanOutcome
 import app.twinkmapper.core.ScanPipeline
 import app.twinkmapper.core.Strip
+import app.twinkmapper.core.TreeMerge
+import app.twinkmapper.core.TreeProjection
+import app.twinkmapper.core.TreeResult
+import app.twinkmapper.core.TreeView
 import app.twinkmapper.core.StripBook
 import app.twinkmapper.core.TwinkClient
 import app.twinkmapper.data.Prefs
@@ -107,6 +111,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Открыт экран камеры. */
     var scanScreenOpen by mutableStateOf(false)
+
+    // режим «Ёлка»: ракурсы и результат сшивки живут только в памяти, пока не сохранены как карта
+    var treeOpen by mutableStateOf(false)
+    var treeViews by mutableStateOf<List<TreeView>>(emptyList())
+        private set
+    var treeResult by mutableStateOf<TreeResult?>(null)
+        private set
+    var treeMode by mutableStateOf(TreeProjection.PROJECT)
+    var treeTurn by mutableFloatStateOf(0f)
+    private var treeLedCount = 0
         private set
 
     /** Редактор карты развёрнут на весь экран: без заголовка, переключателя лент и нижней навигации. */
@@ -310,6 +324,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         roi = null
         roiMode = false
         projectReady = false
+        treeOpen = false
+        clearTree()
 
         val p = id?.let { prefs.loadProject(it) }
         if (p == null) {
@@ -571,6 +587,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Камера записала скан: расшифровываем и подменяем фото и точки результатом. */
     fun finishScan(frames: ScanFrames, rotationDeg: Int) {
+        if (treeOpen) {
+            viewModelScope.launch { addTreeView(frames, rotationDeg) }
+            return
+        }
         lastFrames = frames
         lastRotation = rotationDeg
         roi = null
@@ -618,6 +638,99 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (r.doubtful > 0) append(", сомнительных ${r.doubtful}")
             if (r.rejected > 0) append(", отброшено выбросов ${r.rejected}")
             append(". Остальные достроены по соседям")
+        }
+    }
+
+    // ---------- ёлка: несколько ракурсов ----------
+
+    fun openTree() {
+        if (treeLedCount != ledCount) clearTree()
+        treeOpen = true
+    }
+
+    fun clearTree() {
+        treeViews = emptyList()
+        treeResult = null
+        treeTurn = 0f
+    }
+
+    fun removeTreeView(index: Int) {
+        treeViews = treeViews.filterIndexed { i, _ -> i != index }
+        treeResult = null
+    }
+
+    private suspend fun addTreeView(frames: ScanFrames, rotationDeg: Int) {
+        processing = true
+        try {
+            val n = ledCount
+            if (treeLedCount != n) clearTree()
+            treeLedCount = n
+            val o = withContext(Dispatchers.Default) { ScanPipeline.process(frames, n, rotationDeg, null) }
+            if (o.anchors.size < 8) {
+                message = "Найдено только ${o.anchors.size}: ракурс не добавлен. Приглушите свет и проверьте, что ёлка в кадре"
+                return
+            }
+            treeViews = treeViews + TreeView(o.width, o.height, o.anchors)
+            treeResult = null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            message = "Не удалось обработать скан: ${e.message ?: e.javaClass.simpleName}"
+        } finally {
+            processing = false
+        }
+    }
+
+    fun buildTree() {
+        if (processing) return
+        val views = treeViews
+        val n = treeLedCount
+        viewModelScope.launch {
+            processing = true
+            try {
+                val result = withContext(Dispatchers.Default) { TreeMerge.merge(views, n) }
+                if (treeViews !== views) return@launch
+                treeResult = result
+                if (result == null) message = "Ракурсы не сшиваются: у соседних должны быть общие светодиоды. Добавьте ракурс между ними"
+            } finally {
+                processing = false
+            }
+        }
+    }
+
+    /** Записывает результат как обычную карту ленты: дальше её можно поправить и отправить. */
+    fun saveTree() {
+        val result = treeResult ?: return
+        val owner = activeId ?: return
+        val map = TreeMerge.layout(result, treeMode, treeTurn.toDouble())
+        viewModelScope.launch {
+            processing = true
+            try {
+                val bmp = Bitmap.createBitmap(map.width, map.height, Bitmap.Config.ARGB_8888)
+                bmp.eraseColor(0xFF101418.toInt())
+                val file = scanFile()
+                withContext(Dispatchers.IO) { file.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+                if (activeId != owner) return@launch
+                projectJob?.cancel()
+                image = bmp.asImageBitmap()
+                imageUri = Uri.fromFile(file)
+                imageIsScan = false
+                lastFrames = null
+                roi = null
+                roiMode = false
+                anchors = map.anchors
+                selectedLed = null
+                projectReady = true
+                nextLed = firstMissing()
+                persist()
+                treeOpen = false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message = "Не удалось сохранить карту: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                processing = false
+            }
         }
     }
 
