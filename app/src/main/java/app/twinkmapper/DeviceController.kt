@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.twinkmapper.core.ConfigSync
 import app.twinkmapper.core.DeviceConfig
 import app.twinkmapper.core.Discovery
 import app.twinkmapper.core.EffectParams
@@ -26,6 +27,7 @@ import app.twinkmapper.core.TwinkClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -115,6 +117,14 @@ class DeviceController(
     private var autoTried = false
     private var counter = 0
 
+    /** Когда пользователь последний раз сам выбрал эффект: ответ ленты, снятый раньше, не должен вернуть прежний. */
+    private var lastSelectMs = 0L
+    private var syncing = false
+
+    /** Ключи настроек, отправленных, но ещё не подтверждённых лентой (см. [ConfigSync]). */
+    private val dirty = LinkedHashSet<String>()
+    private var verifyJob: Job? = null
+
     /** Растёт при каждой смене активной ленты; запрос, начатый при другом значении, свой результат не применяет. */
     private var epoch = 0
 
@@ -149,6 +159,8 @@ class DeviceController(
     fun reset() {
         epoch++
         synchronized(pending) { pending.clear() }
+        verifyJob?.cancel()
+        synchronized(dirty) { dirty.clear() }
         config = null
         effect = null
         globals = null
@@ -301,6 +313,45 @@ class DeviceController(
         val c = config ?: return
         config = edit(c)
         enqueue(key, packet)
+        if (key in ConfigSync.KEYS) {
+            synchronized(dirty) { dirty.add(key) }
+            scheduleVerify()
+        }
+    }
+
+    /**
+     * Через секунду после последней настройки читаем настройки с ленты и повторяем те, что не применились
+     * (пакет потерялся). Без этого переключатель показывал «выключено», а лента продолжала менять эффекты.
+     */
+    private fun scheduleVerify() {
+        verifyJob?.cancel()
+        val gen = epoch
+        verifyJob = scope.launch {
+            repeat(VERIFY_ATTEMPTS) {
+                delay(VERIFY_DELAY_MS)
+                while (synchronized(pending) { running }) delay(100)
+                val keys = synchronized(dirty) { dirty.toSet() }
+                if (keys.isEmpty()) return@launch
+                val h = host()
+                val p = port()
+                val remote = try {
+                    net { TwinkClient(h, p).queryConfig(attempts = 2, timeoutMs = 500) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    return@repeat
+                }
+                if (gen != epoch) return@launch
+                val local = config ?: return@launch
+                val fixes = ConfigSync.fixes(local, remote, keys)
+                if (fixes.isEmpty()) {
+                    synchronized(dirty) { dirty.removeAll(keys) }
+                    return@launch
+                }
+                fixes.forEach { (k, packet) -> enqueue(k, packet) }
+            }
+            synchronized(dirty) { dirty.clear() }
+        }
     }
 
     // ---------- настройки ----------
@@ -460,8 +511,37 @@ class DeviceController(
             } catch (e: Exception) {
                 // не ответила: остаёмся на последнем известном эффекте, ошибку покажет следующий запрос
             }
-            selectEffect(effectIndex)
+            selectEffect(effectIndex, commit = false)   // только показать параметры: открытие вкладки не меняет эффект и не сбрасывает автосмену
             loadGlobals()
+        }
+    }
+
+    /**
+     * Вкладка «Эффекты» открыта: автосмена или кнопка на ленте могли поменять эффект. Спрашиваем у ленты,
+     * что играет, и подстраиваем выбранный эффект и его параметры. Вызывается по таймеру из экрана.
+     */
+    fun syncEffect() {
+        if (config == null || editing != null || editorBusy || syncing) return
+        if (SystemClock.elapsedRealtime() - lastSelectMs < SYNC_QUIET_MS) return
+        if (synchronized(pending) { pending.keys.any { it.startsWith("fx:") } }) return   // идёт правка параметров
+        val gen = epoch
+        syncing = true
+        scope.launch {
+            val h = host()
+            val p = port()
+            try {
+                val cur = net { TwinkClient(h, p).queryConfig(attempts = 1, timeoutMs = 500) }.currentEffect
+                val known = userFx?.effectCount ?: GtEffects.COUNT
+                if (gen != epoch || cur == null || cur >= known || cur == effectIndex) return@launch
+                if (SystemClock.elapsedRealtime() - lastSelectMs < SYNC_QUIET_MS) return@launch   // пока ждали, выбрали сами
+                selectEffect(cur, commit = false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // лента не ответила: попробуем в следующий раз
+            } finally {
+                syncing = false
+            }
         }
     }
 
@@ -485,9 +565,10 @@ class DeviceController(
         }
     }
 
-    fun selectEffect(index: Int) {
+    fun selectEffect(index: Int, commit: Boolean = true) {
         val count = userFx?.effectCount ?: GtEffects.COUNT   // номера слотов шлём только прошивке с генератором
         val idx = index.coerceIn(0, count - 1)
+        if (commit) lastSelectMs = SystemClock.elapsedRealtime()
         effectIndex = idx
         effect = null
         synchronized(pending) { pending.keys.removeAll { it.startsWith("fx:") } }
@@ -496,7 +577,8 @@ class DeviceController(
             val h = host()
             val p = port()
             try {
-                val e = net { TwinkClient(h, p).queryEffect(idx) }
+                // commit: эффект остаётся на ленте, автосмена считает период заново; иначе только параметры
+                val e = net { if (commit) TwinkClient(h, p).queryEffect(idx) else TwinkClient(h, p).queryEffectView(idx) }
                 if (effectIndex == idx && gen == epoch) {
                     effect = e
                     globals = globals?.withFavorite(idx, e.favorite) // ответ ленты точнее нашего списка
@@ -835,8 +917,9 @@ class DeviceController(
     }
 
     /**
-     * Ушли с вкладки эффектов: прошивка показывает выбранный эффект, пока он «форсирован». Любая команда
-     * настроек снимает форс, поэтому просто повторяем текущую яркость (оригинал делал так же командой 2, 7).
+     * Ушли с вкладки эффектов. Новая прошивка форс после выбора эффекта не держит (остаётся только показ черновика
+     * редактора), а старая показывает выбранный эффект, пока он «форсирован»: любая команда настроек снимает форс,
+     * поэтому повторяем текущую яркость (оригинал делал так же командой 2, 7).
      */
     fun leaveEffects() {
         val c = config ?: return
@@ -852,6 +935,13 @@ class DeviceController(
 
         /** Сколько раз повторяем сброс всех «своих» значений, пока лента не подтвердит. */
         const val RESET_ATTEMPTS = 3
+
+        /** Проверка настроек: через сколько после последней команды читать ленту и сколько раз повторять недошедшие. */
+        const val VERIFY_DELAY_MS = 1200L
+        const val VERIFY_ATTEMPTS = 3
+
+        /** После ручного выбора эффекта опрос ленты молчит: ответ мог быть снят до того, как команда дошла. */
+        const val SYNC_QUIET_MS = 2500L
 
         /** Сколько правил показываем (в прошивке SCHED_RULES = 4). */
         const val MAX_RULES = 8

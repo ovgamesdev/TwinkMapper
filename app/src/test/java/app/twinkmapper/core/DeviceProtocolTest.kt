@@ -28,6 +28,8 @@ class DeviceProtocolTest {
 
     @Test fun effectCommands() {
         assertArrayEquals(gt(4, 0, 5), GtProtocol.selectEffect(5))
+        assertArrayEquals(gt(4, 10, 5), GtProtocol.viewEffect(5))
+        assertArrayEquals(gt(4, 10, 21), GtProtocol.viewEffect(99))
         assertArrayEquals(gt(4, 0, 21), GtProtocol.selectEffect(99))
         assertArrayEquals(gt(4, 1, 1), GtProtocol.setFavorite(true))
         assertArrayEquals(gt(4, 2, 7), GtProtocol.setScale(7))

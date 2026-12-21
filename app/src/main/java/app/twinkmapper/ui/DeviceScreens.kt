@@ -58,6 +58,7 @@ import app.twinkmapper.core.GtProtocol
 import app.twinkmapper.core.ScheduleRule
 import app.twinkmapper.core.ScheduleStatus
 import app.twinkmapper.core.Strip
+import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -283,6 +284,9 @@ private fun FavoriteStar(modifier: Modifier = Modifier) {
 
 /** Масштаб и скорость эффекта в прошивке по умолчанию (struct Effects), для миниатюр и пока параметры не загружены. */
 private const val DEFAULT_SCALE = 50
+
+/** Как часто вкладка «Эффекты» сверяет эффект с лентой. */
+private const val EFFECT_SYNC_MS = 3000L
 private const val DEFAULT_SPEED = 150
 
 /** Миниатюры шумовых эффектов: масштаб и усиление контраста (в процентах), только для читаемости. */
@@ -299,7 +303,15 @@ fun EffectsScreen(vm: MainViewModel) {
     val d = vm.device
     LaunchedEffect(Unit) { d.autoConnect() }
     val connected = d.config != null
-    LaunchedEffect(connected) { if (connected) d.openEffects() }
+    LaunchedEffect(connected) {
+        if (!connected) return@LaunchedEffect
+        d.openEffects()
+        // эффект на ленте мог смениться сам (автосмена, кнопка): пока вкладка открыта, подстраиваемся
+        while (true) {
+            delay(EFFECT_SYNC_MS)
+            d.syncEffect()
+        }
+    }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),

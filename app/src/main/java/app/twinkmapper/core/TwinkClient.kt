@@ -65,6 +65,13 @@ class TwinkClient(private val host: String, private val port: Int = GtProtocol.D
             ?: throw NoReplyException(host, port)
 
     /**
+     * Параметры эффекта [index] без смены эффекта на ленте и без сброса автосмены (4, 10). Прошивка без этой
+     * команды молчит, тогда эффект выбирается обычной командой [queryEffect].
+     */
+    fun queryEffectView(index: Int): EffectParams =
+        request(GtProtocol.viewEffect(index, GtEffects.TOTAL), 2, 500, GtProtocol::parseEffect) ?: queryEffect(index)
+
+    /**
      * Команда сброса «своего» значения выбранного эффекта (4, 8 / 4, 9). Она идемпотентна, поэтому повторяется,
      * пока лента не ответит параметрами эффекта; возвращает то, что лента подтвердила.
      */

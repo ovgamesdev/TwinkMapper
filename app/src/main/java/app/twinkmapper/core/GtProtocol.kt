@@ -154,6 +154,12 @@ object GtProtocol {
      */
     fun selectEffect(index: Int, count: Int = GtEffects.COUNT) = pkt(4, 0, index.coerceIn(0, count - 1))
 
+    /**
+     * Только узнать параметры эффекта [index] и сделать его целью команд 4, 1..9 (4, 10): эффект на ленте и таймер
+     * автосмены не трогаются. Прошивка без этой команды молчит ([GtProtocol.CAP_SELECT_COMMITS] не заявлен).
+     */
+    fun viewEffect(index: Int, count: Int = GtEffects.COUNT) = pkt(4, 10, index.coerceIn(0, count - 1))
+
     /** Параметры выбранного (последним [selectEffect]) эффекта. */
     fun setFavorite(on: Boolean) = pkt(4, 1, if (on) 1 else 0)
     fun setScale(v: Int) = pkt(4, 2, v.coerceIn(0, 255))
@@ -282,6 +288,9 @@ object GtProtocol {
 
     /** Бит возможностей прошивки: первый светодиод (№0) всегда выключен (LED_DISABLE_FIRST). */
     const val CAP_DISABLE_FIRST = 1
+
+    /** Бит возможностей прошивки: выбор эффекта (4, 0) закрепляет его и сбрасывает таймер автосмены, есть команда просмотра 4, 10. */
+    const val CAP_SELECT_COMMITS = 2
 
     /**
      * Ответ на [discover] целиком: кроме последнего октета IP новая прошивка сообщает номер чипа
