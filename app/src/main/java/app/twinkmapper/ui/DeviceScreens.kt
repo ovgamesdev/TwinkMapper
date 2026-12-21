@@ -434,6 +434,13 @@ fun EffectsScreen(vm: MainViewModel) {
                 Button(onClick = { d.startEditing(null) }) { Text("Создать эффект") }
                 if (genFx != null) OutlinedButton(onClick = { d.startEditing(d.effectIndex - GtEffects.COUNT) }) { Text("Изменить") }
             }
+            // перенос своих эффектов на другую ленту из списка лент
+            var copyDialog by remember { mutableStateOf(false) }
+            if (vm.strips.size > 1 && d.userFx?.slots?.any { it != null } == true) {
+                OutlinedButton(onClick = { copyDialog = true }, enabled = !d.transferBusy) { Text("Копировать на другую ленту") }
+            }
+            if (d.transferBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (copyDialog) CopyEffectsDialog(vm, genFx, onDismiss = { copyDialog = false })
         }
     }
 }

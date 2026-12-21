@@ -9,8 +9,10 @@ import app.twinkmapper.core.DeviceConfig
 import app.twinkmapper.core.Discovery
 import app.twinkmapper.core.EffectParams
 import app.twinkmapper.core.GenEditor
+import app.twinkmapper.core.GenCopyResult
 import app.twinkmapper.core.GenEffect
 import app.twinkmapper.core.GenEngine
+import app.twinkmapper.core.GenTransfer
 import app.twinkmapper.core.GlobalEffectParams
 import app.twinkmapper.core.Found
 import app.twinkmapper.core.GtEffects
@@ -18,6 +20,8 @@ import app.twinkmapper.core.GtProtocol
 import app.twinkmapper.core.Identity
 import app.twinkmapper.core.ScheduleRule
 import app.twinkmapper.core.ScheduleStatus
+import app.twinkmapper.core.Strip
+import app.twinkmapper.core.StripBook
 import app.twinkmapper.core.TwinkClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -561,15 +565,7 @@ class DeviceController(
             val h = host()
             val p = port()
             try {
-                var saved = false
-                for (attempt in 0 until 3) {
-                    if (!net { TwinkClient(h, p).writeGenSlot(ed.slot, e) }) continue
-                    val back = net { TwinkClient(h, p).queryGenSlot(ed.slot) }.effect
-                    if (back != null && back.toBytes().contentEquals(e.toBytes())) {
-                        saved = true
-                        break
-                    }
-                }
+                val saved = writeVerified(h, p, ed.slot, e)
                 if (gen != epoch) return@launch
                 if (saved) {
                     userFx = userFx?.let { info -> info.copy(slots = info.slots.toMutableList().also { it[ed.slot] = e }) }
@@ -591,6 +587,77 @@ class DeviceController(
                 if (gen == epoch) editorBusy = false
             }
         }
+    }
+
+    /** Пишет эффект в слот ленты [h]:[p] и читает обратно; до 3 попыток. true - лента вернула те же байты. */
+    private suspend fun writeVerified(h: String, p: Int, slot: Int, e: GenEffect): Boolean {
+        for (attempt in 0 until 3) {
+            if (!net { TwinkClient(h, p).writeGenSlot(slot, e) }) continue
+            val back = net { TwinkClient(h, p).queryGenSlot(slot) }.effect
+            if (back != null && back.toBytes().contentEquals(e.toBytes())) return true
+        }
+        return false
+    }
+
+    // ---------- перенос эффектов на другую ленту ----------
+
+    /** Идёт копирование эффектов на другую ленту. */
+    var transferBusy by mutableStateOf(false)
+        private set
+
+    /**
+     * Копирует [effects] в свободные слоты ленты [target]; занятые слоты и совпадающие эффекты не трогаются.
+     * Перед записью проверяется, что по адресу ленты отвечает именно она (номер чипа) и что на ней есть генератор.
+     */
+    fun copyEffectsTo(target: Strip, effects: List<GenEffect>) {
+        if (transferBusy || effects.isEmpty()) return
+        transferBusy = true
+        scope.launch {
+            try {
+                val r = transfer(target, effects)
+                onMessage(GenTransfer.summary(target.name, r))
+            } catch (c: CancellationException) {
+                throw c
+            } catch (x: Exception) {
+                onMessage(describe(x))
+            } finally {
+                transferBusy = false
+            }
+        }
+    }
+
+    private suspend fun transfer(target: Strip, effects: List<GenEffect>): GenCopyResult {
+        val h = target.host
+        val p = target.port
+        if (target.hasChipId) {
+            val id = net { TwinkClient(h, p).queryIdentity() } ?: throw TwinkClient.NoReplyException(h, p)
+            if (StripBook.idOf(id, h) != target.id) {
+                error("По адресу $h отвечает другая лента: адрес «${target.name}» изменился. Обновите её на вкладке «Лента»")
+            }
+        }
+        val caps = net { TwinkClient(h, p).queryGenCaps() }
+            ?: error("На ленте «${target.name}» нет генератора эффектов (нужна свежая прошивка) или она не отвечает")
+        if (caps.version != GenEngine.VERSION) error("На ленте «${target.name}» другая версия движка эффектов, копировать нельзя")
+        val slots = (0 until caps.slots.coerceAtMost(GtEffects.SLOTS)).map { i ->
+            if ((caps.usedMask shr i) and 1 != 0) net { TwinkClient(h, p).queryGenSlot(i) }.effect else null
+        }
+        val plan = GenTransfer.plan(effects, slots)
+        var copied = 0
+        var failed = 0
+        for ((index, a) in plan.assignments.withIndex()) {
+            val (slot, e) = a
+            val ok = try {
+                writeVerified(h, p, slot, e)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (x: Exception) {
+                // лента пропала: остальные эффекты тоже не запишутся
+                failed += plan.assignments.size - index
+                break
+            }
+            if (ok) copied++ else failed++
+        }
+        return GenCopyResult(copied, plan.duplicates, plan.noRoom, failed)
     }
 
     /** Удаляет эффект из слота ленты (у нового эффекта слот пуст, удалять нечего). */
