@@ -26,12 +26,44 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.unit.dp
 import app.twinkmapper.core.Tree3D
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 class Camera3D {
     var yaw by mutableFloatStateOf(0f)
     var pitch by mutableFloatStateOf(0.15f)
     var zoom by mutableFloatStateOf(1f)
-    var pan by mutableStateOf(Offset.Zero)
+    /** Точка модели в центре экрана (от оси и середины высоты): вокруг неё идёт поворот. */
+    var target by mutableStateOf(Triple(0f, 0f, 0f))
+
+    /** Смещение в модели, которое на экране выглядит как [du] вправо и [dv] вниз. */
+    private fun unproject(du: Float, dv: Float): Triple<Float, Float, Float> {
+        val rz = dv * sin(pitch)
+        return Triple(du * cos(yaw) + rz * sin(yaw), -dv * cos(pitch), -du * sin(yaw) + rz * cos(yaw))
+    }
+
+    fun shift(du: Float, dv: Float) {
+        val d = unproject(du, dv)
+        target = Triple(target.first + d.first, target.second + d.second, target.third + d.third)
+    }
+
+    /** Где [target] оказывается на экране и по глубине. */
+    fun projectTarget(): Triple<Float, Float, Float> {
+        val (x, y, z) = target
+        val rx = x * cos(yaw) - z * sin(yaw)
+        val rz = x * sin(yaw) + z * cos(yaw)
+        return Triple(rx, -(y * cos(pitch) - rz * sin(pitch)), y * sin(pitch) + rz * cos(pitch))
+    }
+
+    /** Двигает [target] вдоль взгляда: картинка не меняется, меняется только центр поворота. */
+    fun deepen(d: Float) {
+        target = Triple(
+            target.first + d * cos(pitch) * sin(yaw),
+            target.second + d * sin(pitch),
+            target.third + d * cos(pitch) * cos(yaw),
+        )
+    }
     fun set(y: Float, p: Float) { yaw = y; pitch = p }
 }
 
@@ -57,8 +89,9 @@ fun Tree3DView(
     val end by rememberUpdatedState(onDragEnd)
     fun places(w: Float, h: Float): List<Offset> {
         val k = minOf(w, h) / 300f * camera.zoom
-        val c = Offset(w / 2, h / 2) + camera.pan
-        return now.project(camera.yaw, camera.pitch, mid).map { c + Offset(it.x * k, it.y * k) }
+        val t = camera.projectTarget()
+        return now.project(camera.yaw, camera.pitch, mid)
+            .map { Offset(w / 2 + (it.x - t.first) * k, h / 2 + (it.y - t.second) * k) }
     }
     Canvas(
         modifier.clipToBounds().background(Color(0xFF101418))
@@ -92,9 +125,15 @@ fun Tree3DView(
                             val zoom = (old * event.calculateZoom()).coerceIn(1f, 8f)
                             // точка между пальцами остаётся на месте
                             val focus = event.calculateCentroid(useCurrent = false) - Offset(size.width / 2f, size.height / 2f)
+                            val base = minOf(size.width, size.height) / 300f
+                            val pan = event.calculatePan()
                             camera.zoom = zoom
-                            camera.pan = if (zoom == 1f) Offset.Zero
-                                else focus + (camera.pan - focus) * (zoom / old) + event.calculatePan()
+                            if (zoom == 1f) {
+                                camera.target = Triple(0f, 0f, 0f)
+                            } else {
+                                val s = 1 / (base * old) - 1 / (base * zoom)
+                                camera.shift(focus.x * s - pan.x / (base * zoom), focus.y * s - pan.y / (base * zoom))
+                            }
                             event.changes.forEach { it.consume() }
                         } else if (!pinched) {
                             val change = event.changes.first { it.pressed }
@@ -103,6 +142,15 @@ fun Tree3DView(
                             if (!active && total.getDistance() > viewConfiguration.touchSlop) {
                                 active = true
                                 moving = onPoint
+                                // приближено: крутим вокруг светодиода, что ближе всего к центру экрана
+                                if (!moving && camera.zoom > 1f) {
+                                    val center = Offset(size.width / 2f, size.height / 2f)
+                                    val at = places(size.width.toFloat(), size.height.toFloat())
+                                    val depth = now.project(camera.yaw, camera.pitch, mid)
+                                    val near = at.indices.filter { (at[it] - center).getDistance() < 60.dp.toPx() }
+                                        .maxByOrNull { depth[it].depth }
+                                    if (near != null) camera.deepen(depth[near].depth - camera.projectTarget().third)
+                                }
                             }
                             if (!active) continue
                             change.consume()
@@ -110,7 +158,8 @@ fun Tree3DView(
                                 val k = minOf(size.width, size.height) / 300f * camera.zoom
                                 move?.invoke(total.x / k, total.y / k)
                             } else {
-                                camera.set(camera.yaw - drag.x * 0.008f, (camera.pitch + drag.y * 0.008f).coerceIn(-1.5708f, 1.5708f))
+                                val speed = 0.008f / sqrt(camera.zoom) // вблизи поворот плавнее
+                                camera.set(camera.yaw - drag.x * speed, (camera.pitch + drag.y * speed).coerceIn(-1.5708f, 1.5708f))
                             }
                         }
                     }
