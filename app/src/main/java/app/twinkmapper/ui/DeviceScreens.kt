@@ -143,6 +143,7 @@ fun ConfigScreen(vm: MainViewModel) {
                 onRemove = { removing = st },
             )
         }
+        WifiSetup()
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = d::search, enabled = !busy) { Text("Найти ленты") }
             OutlinedButton(onClick = d::refresh, enabled = !busy && vm.active != null) { Text("Обновить") }
