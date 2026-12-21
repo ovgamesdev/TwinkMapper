@@ -263,6 +263,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         r.rekeyedFrom?.let { old ->
             prefs.moveProject(old, r.id)
             prefs.uploaded(old)?.let { prefs.setUploaded(r.id, it) }
+            prefs.sent3d(old)?.let { prefs.setSent3d(r.id, it) }
             summaries = summaries.mapKeys { if (it.key == old) r.id else it.key }
             if (activeId == old) {
                 activeId = r.id
@@ -806,6 +807,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return prefs.uploaded(id)
     }
 
+    /** Строка о карте для ленты с 3D; null - на ленте не 3D, показывается плоская карта. */
+    fun map3dLine(id: String): String? {
+        if (uploadedKind(id) != "3d") return null
+        val model = if (id == activeId) tree3d else runCatching {
+            val name = "tree3d_" + id.filter { it.isLetterOrDigit() } + ".txt"
+            Tree3D.decode(File(getApplication<Application>().filesDir, name).readText())
+        }.getOrNull()
+        val sent = prefs.sent3d(id)
+        return when {
+            model == null -> "3D-модель в приложении не сохранена"
+            sent == null || sent == model.encode().hashCode() -> "Карта 3D: ${model.points.size} точек · отправлена на ленту"
+            else -> "Карта 3D: ${model.points.size} точек · изменения не отправлены"
+        }
+    }
+
     private fun markUploaded(id: String, kind: String) {
         prefs.setUploaded(id, kind)
         uploadRevision++
@@ -818,6 +834,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             processing = true
             message = try {
                 withContext(Dispatchers.IO) { TwinkClient(strip.host, strip.port).upload3d(model) }
+                prefs.setSent3d(strip.id, model.encode().hashCode())
                 markUploaded(strip.id, "3d")
                 if (activeId == strip.id) persist() // плоская карта на ленте больше не актуальна
                 "3D-карта записана на ленту"

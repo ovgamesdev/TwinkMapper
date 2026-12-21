@@ -36,6 +36,11 @@ class Prefs(context: Context) {
 
     fun setUploaded(id: String, kind: String) = sp.edit().putString("uploaded_$id", kind).apply()
 
+    /** Отпечаток последней отправленной 3D-модели; null - отправляли до появления отметки. */
+    fun sent3d(id: String): Int? = if (sp.contains("sent3d_$id")) sp.getInt("sent3d_$id", 0) else null
+
+    fun setSent3d(id: String, hash: Int) = sp.edit().putInt("sent3d_$id", hash).apply()
+
     // ---------- общие настройки ----------
 
     fun loadSettings(): Settings {

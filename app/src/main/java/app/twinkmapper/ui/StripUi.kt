@@ -70,6 +70,7 @@ fun StripCard(
     connected: Boolean,
     summary: MapSummary?,
     uploaded: String?,
+    line3d: String?,
     enabled: Boolean,
     onSelect: () -> Unit,
     onRename: () -> Unit,
@@ -100,7 +101,7 @@ fun StripCard(
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
-            Text(mapLine(summary), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(line3d ?: mapLine(summary), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row {
                 TextButton(onClick = onRename) { Text("Переименовать") }
                 TextButton(onClick = onRemove, enabled = enabled) { Text("Удалить") }
