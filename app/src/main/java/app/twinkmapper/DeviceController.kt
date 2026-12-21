@@ -100,6 +100,13 @@ class DeviceController(
     private var globalsFresh = false
     private var userFxFresh = false
 
+    /** Слоты уже спрашивали у ленты в этом подключении (прошивка без генератора тоже ответ): повторно не читаем. */
+    private var userFxAsked = false
+    private var userFxLoading = false
+
+    /** Вкладку «Эффекты» открывали: слоты нужны и при следующем подключении. Остальным вкладкам они не нужны. */
+    private var slotsWanted = false
+
     private var cache = EffectsCache()
     private var cacheId: String? = null
     private var lastConfigMs = 0L
@@ -200,6 +207,9 @@ class DeviceController(
         effectFresh = false
         globalsFresh = false
         userFxFresh = false
+        userFxAsked = false
+        userFxLoading = false
+        slotsWanted = false
         lastConfigMs = 0L
         restoreCache()
     }
@@ -253,12 +263,14 @@ class DeviceController(
                 lastConfigMs = SystemClock.elapsedRealtime()
                 c.currentEffect?.let { effectIndex = it }
                 onLedCount(c.ledCount) // число светодиодов всегда берём с ленты, вручную его вводить не нужно
-                // сначала то, что видно на вкладке «Эффекты», потом расписание и слоты
+                // запросы идут по очереди: сначала одиночные (эффект, общие параметры, имя ленты),
+                // потом расписание (до 8 правил подряд). Слоты эффектов читаются, только когда открыта вкладка «Эффекты»
                 selectEffect(effectIndex, commit = false)
                 loadGlobals()
-                loadSchedule()
-                loadUserEffects()
                 loadIdentity()
+                loadSchedule()
+                userFxAsked = false
+                if (slotsWanted) loadUserEffects()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -508,7 +520,9 @@ class DeviceController(
      * предпросмотр которой не совпал бы с лентой) на запрос не отвечает: тогда эффекты просто скрыты.
      */
     private fun loadUserEffects() {
+        if (userFxAsked || userFxLoading || config == null) return
         val gen = epoch
+        userFxLoading = true
         scope.launch {
             val h = host()
             val p = port()
@@ -516,6 +530,7 @@ class DeviceController(
                 val caps = net { TwinkClient(h, p).queryGenCaps() }
                 if (caps == null || caps.version != GenEngine.VERSION) {
                     if (gen == epoch) {
+                        userFxAsked = true
                         userFx = null
                         cache = cache.copy(slots = null)
                         saveEffects()
@@ -528,12 +543,15 @@ class DeviceController(
                 if (gen == epoch) {
                     userFx = GenInfo(caps.version, slots)
                     userFxFresh = true
+                    userFxAsked = true
                     saveEffects()
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 onMessage(describe(e))
+            } finally {
+                if (gen == epoch) userFxLoading = false
             }
         }
     }
@@ -596,6 +614,8 @@ class DeviceController(
      * показываем его и подтягиваем параметры. Старая прошивка текущий эффект не сообщает, тогда берём последний выбранный.
      */
     fun openEffects() {
+        slotsWanted = true
+        loadUserEffects()
         // только что подключились: эффект и общие параметры уже запрошены
         if (SystemClock.elapsedRealtime() - lastConfigMs < CONFIG_FRESH_MS) return
         scope.launch {
