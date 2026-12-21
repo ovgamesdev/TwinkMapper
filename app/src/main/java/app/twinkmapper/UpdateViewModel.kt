@@ -18,8 +18,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-
-private const val CAP_SKIP_FIRST = 1
+import java.io.IOException
 
 /** Найденная прошивка для конкретной ленты. [current] = null: прошивка старая и версию не сообщает. */
 data class FirmwareOffer(val strip: Strip, val current: Version?, val release: Release, val skipFirst: Boolean) {
@@ -100,9 +99,12 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
         val found = withContext(Dispatchers.IO) {
             val client = TwinkClient(strip.host, strip.port)
             val id = client.queryIdentity() ?: throw TwinkClient.NoReplyException(strip.host, strip.port)
+            // без этого признака не выбрать сборку, а угадывать нельзя
+            val skipFirst = id.disableFirst
+                ?: throw IOException("Прошивка слишком старая для обновления из приложения, прошейте ленту по проводу")
             val current = client.queryFirmwareVersion()
             val release = GitHubReleases.latest(UpdateRepos.FIRMWARE) ?: return@withContext null
-            FirmwareOffer(strip, current, release, id.caps and CAP_SKIP_FIRST != 0)
+            FirmwareOffer(strip, current, release, skipFirst)
         }
         offer = found
         fwStatus = if (found == null) "Релизов прошивки пока нет" else ""
