@@ -87,10 +87,11 @@ fun Tree3DView(
     val select by rememberUpdatedState(onSelect)
     val move by rememberUpdatedState(onDrag)
     val end by rememberUpdatedState(onDragEnd)
-    fun places(w: Float, h: Float): List<Offset> {
+    val broken = remember(tree) { tree.longLinks() } // зависит только от модели, не от поворота
+    fun places(w: Float, h: Float, projected: List<Tree3D.Screen> = now.project(camera.yaw, camera.pitch, mid)): List<Offset> {
         val k = minOf(w, h) / 300f * camera.zoom
         val t = camera.projectTarget()
-        return now.project(camera.yaw, camera.pitch, mid)
+        return projected
             .map { Offset(w / 2 + (it.x - t.first) * k, h / 2 + (it.y - t.second) * k) }
     }
     Canvas(
@@ -168,8 +169,7 @@ fun Tree3DView(
             },
     ) {
         val screen = tree.project(camera.yaw, camera.pitch, mid)
-        val at = places(size.width, size.height)
-        val broken = tree.longLinks()
+        val at = places(size.width, size.height, screen)
         screen.indices.sortedBy { screen[it].depth }.forEach { i ->
             val near = ((screen[i].depth + 128f) / 256f).coerceIn(0f, 1f)
             val color = if (tree.points[i].doubtful) Color.White else Color.hsv(i * 300f / screen.size, 1f, 1f)

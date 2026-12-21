@@ -18,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -32,8 +33,9 @@ import kotlinx.coroutines.withContext
 /** Кнопка появляется, только когда телефон подключён к точке самой ленты. */
 @Composable
 fun WifiSetup() {
-    var available by remember { mutableStateOf(false) }
-    var open by remember { mutableStateOf(false) }
+    // saveable: кнопка стоит в ленивом списке и не должна пропадать после прокрутки туда и обратно
+    var available by rememberSaveable { mutableStateOf(false) }
+    var open by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(open) {
         while (!open) {
             available = withContext(Dispatchers.IO) { WifiClient.available() }

@@ -53,6 +53,7 @@ fun MapPanel(vm: MainViewModel, camera: Camera3D, onScan: () -> Unit) {
     }
     Column(Modifier.padding(horizontal = 12.dp)) {
         val led = vm.selectedLed
+        val breaks = remember(tree) { tree?.longLinks()?.size ?: 0 }
         LaunchedEffect(vm.highlightOn, led, strip.id) {
             if (!vm.highlightOn) return@LaunchedEffect
             if (led == null) vm.sendHighlight(null)
@@ -66,7 +67,7 @@ fun MapPanel(vm: MainViewModel, camera: Camera3D, onScan: () -> Unit) {
             val filled = if (show3d) tree?.points?.count { it.filled } ?: 0 else 0
             val info = if (led == null) listOfNotNull(
                     "○ $filled".takeIf { filled > 0 },
-                    tree?.takeIf { show3d }?.longLinks()?.size?.takeIf { it > 0 }?.let { "разрывов: $it" },
+                    "разрывов: $breaks".takeIf { show3d && breaks > 0 },
                 ).joinToString(" · ")
                 else "№$led" + if (show3d && tree?.points?.getOrNull(led)?.filled == true) " · достроен" else ""
             Text(info, Modifier.weight(1f))

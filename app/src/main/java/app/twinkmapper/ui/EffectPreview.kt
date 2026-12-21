@@ -73,6 +73,17 @@ fun EffectPreview(
     }
 
     var yaw by remember { mutableFloatStateOf(0f) }
+    // всё, что зависит только от раскладки, не пересчитывается и не создаётся заново на каждом кадре
+    val minX = remember(layout) { layout.x.min() }
+    val minY = remember(layout) { layout.y.min() }
+    val spanX = remember(layout) { maxOf(1, layout.x.max() - minX).toFloat() }
+    val spanY = remember(layout) { maxOf(1, layout.y.max() - minY).toFloat() }
+    val radius = remember(layout) {
+        val z = layout.z
+        if (z == null) 0f else (0 until layout.size).maxOf { hypot(layout.x[it] - 128f, z[it] - 128f) }
+    }
+    val depth = remember(layout) { FloatArray(layout.size) }
+    val wire = remember { Path() }
     val turn = if (layout.z == null) Modifier else Modifier.pointerInput(Unit) {
         detectHorizontalDragGestures { change, dx ->
             change.consume()
@@ -85,19 +96,16 @@ fun EffectPreview(
         val w = size.width - 2 * pad
         val h = size.height - 2 * pad
         // у настоящей раскладки масштаб один по обеим осям, фигура по центру; у сетки - на весь холст
-        val minX = layout.x.min()
-        val minY = layout.y.min()
-        val spanX = maxOf(1, layout.x.max() - minX).toFloat()
-        val spanY = maxOf(1, layout.y.max() - minY).toFloat()
         val fit = if (realLayout != null) minOf(w / spanX, h / spanY) else 0f
         // 3D: поворот вокруг ствола; глубина нужна для порядка и яркости точек
         val z = layout.z
-        val depth = FloatArray(layout.size) { if (z == null) 0f else (layout.x[it] - 128) * sin(yaw) + (z[it] - 128) * cos(yaw) }
-        val radius = if (z == null) 0f else (0 until layout.size).maxOf { hypot(layout.x[it] - 128f, z[it] - 128f) }
+        val sinYaw = sin(yaw)
+        val cosYaw = cos(yaw)
+        if (z != null) for (k in 0 until layout.size) depth[k] = (layout.x[k] - 128) * sinYaw + (z[k] - 128) * cosYaw
         val fit3 = if (z == null) 0f else minOf(w / maxOf(1f, 2 * radius), h / spanY)
         fun pos(k: Int) = if (z != null) {
             Offset(
-                pad + w / 2 + ((layout.x[k] - 128) * cos(yaw) - (z[k] - 128) * sin(yaw)) * fit3,
+                pad + w / 2 + ((layout.x[k] - 128) * cosYaw - (z[k] - 128) * sinYaw) * fit3,
                 pad + (h - spanY * fit3) / 2 + (minY + spanY - layout.y[k]) * fit3,
             )
         } else if (realLayout != null) {
@@ -111,9 +119,10 @@ fun EffectPreview(
 
         drawRoundRect(Color(0xFF101014), cornerRadius = CornerRadius(size.minDimension * 0.08f))
         if (animate) {
-            val wire = Path().apply {
-                moveTo(pos(0).x, pos(0).y)
-                for (k in 1 until layout.size) lineTo(pos(k).x, pos(k).y)
+            wire.rewind()
+            for (k in 0 until layout.size) {
+                val p = pos(k)
+                if (k == 0) wire.moveTo(p.x, p.y) else wire.lineTo(p.x, p.y)
             }
             drawPath(wire, Color(0xFF2A2A33), style = Stroke(width = 1.5f))
         }
@@ -123,7 +132,9 @@ fun EffectPreview(
         } else {
             (minOf(w / (cols - 1).coerceAtLeast(1), h / (rows - 1).coerceAtLeast(1)) * 0.36f).coerceAtLeast(1.5f)
         }
-        for (k in (0 until layout.size).sortedBy { depth[it] }) {
+        // плоскую раскладку по глубине сортировать незачем
+        val order: Iterable<Int> = if (z == null) 0 until layout.size else (0 until layout.size).sortedBy { depth[it] }
+        for (k in order) {
             val alpha = if (z == null) 1f else (0.65f + depth[k] / 300f).coerceIn(0.3f, 1f)
             drawCircle(Color(colors[k]).copy(alpha = alpha), r, pos(k))
         }

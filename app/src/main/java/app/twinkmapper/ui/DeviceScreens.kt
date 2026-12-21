@@ -15,6 +15,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.runtime.key
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
@@ -111,7 +117,10 @@ internal fun SliderRow(
     }
 }
 
-/** Вкладка «Лента»: список лент (у каждой своя карта) и общие настройки выбранной ленты. */
+/**
+ * Вкладка «Лента»: список лент (у каждой своя карта) и общие настройки выбранной ленты.
+ * Список ленивый: при открытии вкладки строится только то, что видно на экране, остальное по мере прокрутки.
+ */
 @Composable
 fun ConfigScreen(vm: MainViewModel) {
     val d = vm.device
@@ -119,23 +128,33 @@ fun ConfigScreen(vm: MainViewModel) {
     var ip by remember { mutableStateOf("") }
     var renaming by remember { mutableStateOf<Strip?>(null) }
     var removing by remember { mutableStateOf<Strip?>(null) }
-    val busy = d.searching || d.loading || vm.adding
+    // опрос лент не зависит от того, видны ли их карточки
+    vm.strips.forEach { st ->
+        key(st.id) { LaunchedEffect(st.host) { vm.refreshStripState(st) } }
+    }
+    // введённое число не должно пропадать, когда поле уезжает за край экрана
+    val ledCount = (d.config ?: d.cachedConfig)?.ledCount
+    var count by remember(ledCount) { mutableStateOf(ledCount?.toString().orEmpty()) }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("GyverTwink", style = MaterialTheme.typography.headlineSmall)
-        androidx.compose.material3.TextButton(onClick = { vm.helpOpen = true }) { Text("Инструкция для новичков") }
+        val busy = d.searching || d.loading || vm.adding
+
+        item(key = "title") { Text("GyverTwink", style = MaterialTheme.typography.headlineSmall) }
+        item(key = "help") { TextButton(onClick = { vm.helpOpen = true }) { Text("Инструкция для новичков") } }
 
         if (vm.strips.isEmpty()) {
-            Text(
-                "Лент пока нет. Нажмите «Найти ленты» или введите IP ленты.",
-                style = MaterialTheme.typography.bodyMedium,
-            )
+            item(key = "empty") {
+                Text(
+                    "Лент пока нет. Нажмите «Найти ленты» или введите IP ленты.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
         }
-        vm.strips.forEach { st ->
-            androidx.compose.runtime.LaunchedEffect(st.id, st.host) { vm.refreshStripState(st) }
+        items(vm.strips, key = { "strip:${it.id}" }) { st ->
             StripCard(
                 strip = st,
                 selected = st.id == vm.activeId,
@@ -149,67 +168,75 @@ fun ConfigScreen(vm: MainViewModel) {
                 onRemove = { removing = st },
             )
         }
-        WifiSetup()
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = d::search, enabled = !busy) { Text("Найти ленты") }
-            OutlinedButton(onClick = d::refresh, enabled = !busy && vm.active != null) { Text("Обновить") }
+        item(key = "actions") {
+            // WifiSetup часто ничего не показывает: в общей колонке он не оставляет пустого промежутка
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                WifiSetup()
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = d::search, enabled = !busy) { Text("Найти ленты") }
+                    OutlinedButton(onClick = d::refresh, enabled = !busy && vm.active != null) { Text("Обновить") }
+                }
+            }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                ip, { ip = it.trim() },
-                label = { Text("Добавить по IP") }, singleLine = true, modifier = Modifier.weight(1f),
-            )
-            OutlinedButton(
-                onClick = { vm.addStripByIp(ip); ip = "" },
-                enabled = !busy && ip.isNotBlank(),
-            ) { Text("Добавить") }
+        item(key = "ip") {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    ip, { ip = it.trim() },
+                    label = { Text("Добавить по IP") }, singleLine = true, modifier = Modifier.weight(1f),
+                )
+                OutlinedButton(
+                    onClick = { vm.addStripByIp(ip); ip = "" },
+                    enabled = !busy && ip.isNotBlank(),
+                ) { Text("Добавить") }
+            }
         }
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (busy) item(key = "progress") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
 
         // пока лента не ответила, показываем то, что она сообщала в прошлый раз, но не даём это менять
         val live = d.config
         val c = live ?: d.cachedConfig
         if (live == null && !busy) {
-            Text(
-                if (vm.active == null) "Выберите ленту или найдите её в сети." else "Нет связи с лентой «${vm.active?.name}». Проверьте питание и Wi-Fi или найдите ленты заново.",
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
-        if (c != null) CompositionLocalProvider(LocalControlsEnabled provides (live != null)) {
-            HorizontalDivider()
-            var count by remember(c.ledCount) { mutableStateOf(c.ledCount.toString()) }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    count, { count = it.filter(Char::isDigit) },
-                    label = { Text("Светодиодов (1–${GtProtocol.MAX_LEDS})") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(1f),
+            item(key = "offline") {
+                Text(
+                    if (vm.active == null) "Выберите ленту или найдите её в сети." else "Нет связи с лентой «${vm.active?.name}». Проверьте питание и Wi-Fi или найдите ленты заново.",
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
                 )
-                OutlinedButton(
-                    onClick = { count.toIntOrNull()?.let(d::setLedCount) },
-                    enabled = live != null && (count.toIntOrNull() ?: c.ledCount) != c.ledCount,
-                ) { Text("Применить") }
             }
-            SwitchRow("Питание", c.power, d::setPower)
-            SliderRow("Яркость", c.bright, 0, 255, d::setBrightness)
+        }
+        if (c != null) {
+            val on = live != null
+            item(key = "divider:main") { HorizontalDivider() }
+            control(on, "count") {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        count, { count = it.filter(Char::isDigit) },
+                        label = { Text("Светодиодов (1–${GtProtocol.MAX_LEDS})") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedButton(
+                        onClick = { count.toIntOrNull()?.let(d::setLedCount) },
+                        enabled = on && (count.toIntOrNull() ?: c.ledCount) != c.ledCount,
+                    ) { Text("Применить") }
+                }
+            }
+            control(on, "power") { SwitchRow("Питание", c.power, d::setPower) }
+            control(on, "bright") { SliderRow("Яркость", c.bright, 0, 255, d::setBrightness) }
 
-            HorizontalDivider()
-            SwitchRow("Выключить по таймеру", c.offTimer, d::setOffTimerEnabled)
-            SliderRow("Выключить через, мин", c.offMinutes, 1, 240, d::setOffMinutes)
+            item(key = "divider:timer") { HorizontalDivider() }
+            control(on, "offTimer") { SwitchRow("Выключить по таймеру", c.offTimer, d::setOffTimerEnabled) }
+            control(on, "offMinutes") { SliderRow("Выключить через, мин", c.offMinutes, 1, 240, d::setOffMinutes) }
 
-            HorizontalDivider()
-            Button(onClick = d::nextEffect, modifier = Modifier.fillMaxWidth()) { Text("Следующий эффект") }
-            SwitchRow("Автосмена эффектов", c.autoSwitch, d::setAutoSwitch)
-            SwitchRow("Случайный порядок", c.random, d::setRandomSwitch)
-            SliderRow("Период смены, мин", c.periodMin, 1, 10, d::setSwitchPeriod)
+            item(key = "divider:effects") { HorizontalDivider() }
+            control(on, "next") { Button(onClick = d::nextEffect, modifier = Modifier.fillMaxWidth()) { Text("Следующий эффект") } }
+            control(on, "auto") { SwitchRow("Автосмена эффектов", c.autoSwitch, d::setAutoSwitch) }
+            control(on, "random") { SwitchRow("Случайный порядок", c.random, d::setRandomSwitch) }
+            control(on, "period") { SliderRow("Период смены, мин", c.periodMin, 1, 10, d::setSwitchPeriod) }
 
             val sc = d.schedule ?: d.cachedSchedule
-            if (sc != null) {
-                HorizontalDivider()
-                ScheduleSection(d, sc, live = d.schedule != null)
-            }
+            if (sc != null) scheduleItems(d, sc, live = d.schedule != null, enabled = on)
         }
     }
     renaming?.let { st ->
@@ -218,6 +245,11 @@ fun ConfigScreen(vm: MainViewModel) {
     removing?.let { st ->
         RemoveStripDialog(st, onYes = { vm.removeStrip(st.id); removing = null }, onDismiss = { removing = null })
     }
+}
+
+/** Элемент списка с настройкой ленты; [enabled] = false блокирует управление (значения из кэша). */
+private fun LazyListScope.control(enabled: Boolean, key: String, content: @Composable () -> Unit) {
+    item(key = key) { CompositionLocalProvider(LocalControlsEnabled provides enabled, content = content) }
 }
 
 private val DAY_LABELS = listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
@@ -235,23 +267,29 @@ private fun timeLine(st: ScheduleStatus): String = when (st.timeSource) {
     else -> "Время на ленте: ${hhmm(st.hour * 60 + st.minute)} (${if (st.timeSource == 1) "NTP" else "с телефона"}), ${utcLabel(st.tzMinutes)}"
 }
 
-/** Расписание вкл/выкл: время берётся из NTP или с телефона, правила хранятся в ленте. */
-@Composable
-private fun ScheduleSection(d: DeviceController, info: ScheduleInfo, live: Boolean) {
-    Text("Расписание вкл/выкл", style = MaterialTheme.typography.titleMedium)
+/** Расписание вкл/выкл: время берётся из NTP или с телефона, правила хранятся в ленте. Каждое правило - свой элемент списка. */
+private fun LazyListScope.scheduleItems(d: DeviceController, info: ScheduleInfo, live: Boolean, enabled: Boolean) {
+    item(key = "divider:schedule") { HorizontalDivider() }
+    item(key = "schedule:title") { Text("Расписание вкл/выкл", style = MaterialTheme.typography.titleMedium) }
     // часы в кэше давно ушли вперёд: время показываем только по живому ответу
-    Text(if (live) timeLine(info.status) else "Время на ленте: читаю с ленты…", style = MaterialTheme.typography.bodyMedium)
-    if (live && info.status.timeSource == 0) {
-        OutlinedButton(onClick = d::syncTime) { Text("Синхронизировать с телефоном") }
+    item(key = "schedule:time") {
+        Text(if (live) timeLine(info.status) else "Время на ленте: читаю с ленты…", style = MaterialTheme.typography.bodyMedium)
     }
-    info.rules.forEachIndexed { i, r -> RuleCard(d, i, r) }
-    Text(
-        "Если «выкл» раньше «вкл», правило идёт через полночь и относится к дню начала. " +
-            "Ручное включение и выключение действует до ближайшей смены по расписанию. " +
-            "Время с телефона лента забывает при отключении питания, при следующем подключении приложение задаст его снова.",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+    if (live && info.status.timeSource == 0) {
+        control(enabled, "schedule:sync") { OutlinedButton(onClick = d::syncTime) { Text("Синхронизировать с телефоном") } }
+    }
+    itemsIndexed(info.rules, key = { i, _ -> "rule:$i" }) { i, r ->
+        CompositionLocalProvider(LocalControlsEnabled provides enabled) { RuleCard(d, i, r) }
+    }
+    item(key = "schedule:hint") {
+        Text(
+            "Если «выкл» раньше «вкл», правило идёт через полночь и относится к дню начала. " +
+                "Ручное включение и выключение действует до ближайшей смены по расписанию. " +
+                "Время с телефона лента забывает при отключении питания, при следующем подключении приложение задаст его снова.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
 
 @Composable
