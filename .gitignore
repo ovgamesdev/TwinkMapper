@@ -9,3 +9,4 @@ local.properties
 .kotlin/
 
 project_archive.zip
+out/

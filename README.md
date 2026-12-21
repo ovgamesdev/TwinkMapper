@@ -19,29 +19,30 @@ Android-приложение (Kotlin, Jetpack Compose) для гирлянды *
 - Сводка «что на ленте»: приложение проверяет, что отправленные настройки действительно применились (UDP не гарантирует доставку).
 - Тёмная и светлая темы по настройке телефона.
 
-## Установка и сборка
-Готового APK в проекте нет, его нужно собрать.
+## Установка
+Готовый APK лежит в [релизах](https://github.com/ovgamesdev/TwinkMapper/releases): скачайте `TwinkMapper-X.Y.apk` и откройте на телефоне. Установка не затрагивает оригинальное приложение GyverTwink: у Twink Mapper свой идентификатор (`app.twinkmapper`), они стоят рядом.
 
-1. Android Studio (Koala или новее), JDK 17.
-2. Открыть папку проекта, дождаться Gradle Sync, нажать Run. Либо из консоли: `./gradlew assembleDebug`, APK появится в `app/build/outputs/apk/debug/`.
-3. Установка не затрагивает оригинальное приложение GyverTwink: у Twink Mapper свой идентификатор (`app.twinkmapper`), они стоят рядом.
+Требования к телефону: Android 9 или новее (`minSdk 28`, `targetSdk 34`), Wi-Fi в той же сети, что и лента. Камера нужна только для скана. Разрешения: интернет (UDP к ленте и проверка обновлений), состояние сети, камера, установка обновлений.
 
-Требования к телефону: Android 9 или новее (`minSdk 28`, `targetSdk 34`), Wi-Fi в той же сети, что и лента. Камера нужна только для скана. Разрешения: интернет (UDP к ленте), состояние сети, камера.
+## Сборка из исходников
+Android Studio (Koala или новее), JDK 17. Открыть папку проекта, дождаться Gradle Sync, нажать Run. Либо из консоли: `./gradlew assembleDebug`, APK появится в `app/build/outputs/apk/debug/`.
 
-## Релизная сборка
-Подпись берётся из свойств `TWINK_KEYSTORE` и `TWINK_PASSWORD` в `%USERPROFILE%\.gradle\gradle.properties` (alias `twinkmapper`). Без них release собирается без подписи.
+## Релизы и обновление из приложения
+Релиз собирается и публикуется с компьютера, без GitHub Actions:
 
-1. Увеличьте `versionCode` и `versionName` в `app/build.gradle.kts`.
-2. `.\gradlew.bat test assembleRelease`
-3. APK: `app\build\outputs\apk\release\app-release.apk`.
-4. Сохраните `app\build\outputs\mapping\release\mapping.txt`: без него стектрейсы этой сборки не расшифровать.
+```powershell
+node scripts/release.js 1.1
+node scripts/release.js 1.2 --notes "- что изменилось"
+node scripts/release.js 1.2.1 --dry-run   # только собрать в out/
+```
 
-## Обновления
-Приложение берёт их из релизов GitHub, адреса репозиториев заданы в `core/Updates.kt`. Всё находится внизу вкладки «Лента».
+Скрипт поднимает `versionCode` и `versionName`, прогоняет тесты, собирает подписанный APK, коммитит версию, пушит и создаёт релиз `vX.Y` с описанием. Без `--notes` в «Что нового» попадают заголовки коммитов после предыдущей версии. `--draft` создаёт черновик. Если версия меньше уже выпущенной, релиз не помечается как Latest и приложение его не предлагает.
 
-- **Приложение** проверяется при запуске. Чтобы выпустить версию, увеличьте `versionCode` и `versionName`, соберите release и приложите APK к релизу с тегом `vX.Y`:
-  `gh release create v1.1 app\build\outputs\apk\release\app-release.apk --title 1.1 --notes "..."`. APK должен быть подписан тем же ключом.
-- **Прошивка** проверяется по кнопке и заливается по Wi-Fi (ArduinoOTA). Релизы прошивки собирает её репозиторий.
+Нужны Node.js, Git, [GitHub CLI](https://cli.github.com/) (один раз `gh auth login`) и ключ подписи: свойства `TWINK_KEYSTORE` и `TWINK_PASSWORD` в `%USERPROFILE%\.gradle\gradle.properties` (alias `twinkmapper`). Все релизы должны быть подписаны одним ключом.
+
+К релизу прикладывается `mapping-X.Y.txt`: по нему расшифровываются стектрейсы этой сборки.
+
+Приложение берёт обновления из релизов GitHub, адреса репозиториев заданы в `core/Updates.kt`. Всё находится внизу вкладки «Лента». Само приложение проверяется при запуске, прошивка ленты по кнопке и заливается по Wi-Fi (ArduinoOTA).
 
 ## Быстрый старт
 1. Прошейте ленту прошивкой этого форка (отдельный проект). Новая лента без сохранённой сети сама поднимает точку `GyverTwink`: см. «Настройка Wi-Fi ленты».
