@@ -408,7 +408,7 @@ fun EffectsScreen(vm: MainViewModel) {
         val e = d.effect
         // предпросмотр обновляется вместе с ползунками; пока параметры не пришли, берём значения по умолчанию
         val genFx = d.userFx?.effectAt(d.effectIndex)
-        val realLayout = remember(vm.anchors, vm.image, vm.ledCount, vm.skipFirst, vm.settings.flipY) { vm.previewLayout() }
+        val realLayout = remember(vm.anchors, vm.image, vm.ledCount, vm.skipFirst, vm.settings.flipY, vm.tree3d, vm.activeId?.let { vm.uploadedKind(it) }) { vm.previewLayout() }
         if (genFx != null) {
             EffectPreview(
                 d.effectIndex, e?.scale ?: genFx.scale, e?.speed ?: genFx.speed, Modifier.fillMaxWidth().height(180.dp),
@@ -421,7 +421,7 @@ fun EffectsScreen(vm: MainViewModel) {
             )
         }
         Text(
-            if (realLayout != null) "Точки расставлены как на вашей карте ленты, цвета считаются так же, как в прошивке."
+            if (realLayout != null) if (realLayout.z != null) "3D-ёлка, как на ленте: поворачивайте пальцем." else "Точки расставлены как на вашей карте ленты, цвета считаются так же, как в прошивке."
             else "Примерный вид: раскладка точек условная (карта ленты не готова), цвета считаются так же, как в прошивке.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -94,7 +94,7 @@ fun GenEditorScreen(vm: MainViewModel) {
     }
 
     // ---------- предпросмотр ----------
-    val real = remember(vm.anchors, vm.image, vm.ledCount, vm.skipFirst, vm.settings.flipY) { vm.previewLayout() }
+    val real = remember(vm.anchors, vm.image, vm.ledCount, vm.skipFirst, vm.settings.flipY, vm.tree3d, vm.activeId?.let { vm.uploadedKind(it) }) { vm.previewLayout() }
     var useReal by rememberSaveable { mutableStateOf(true) }
     EffectPreview(
         0, e.scale, e.speed, Modifier.fillMaxWidth().height(200.dp),
@@ -141,7 +141,7 @@ fun GenEditorScreen(vm: MainViewModel) {
         if (e.type == 0) {
             SwitchRow("Вокруг оси (3D)", (e.flags and GenEditor.FLAG_AROUND) != 0) { d.editEffect(GenEditor.withAround(e, it)) }
             if ((e.flags and GenEditor.FLAG_AROUND) != 0) {
-                Text("Масштаб задаёт число лучей (1–4), угол — закрутку в спираль. Смотрите на ленте: предпросмотр плоский.")
+                Text("Масштаб задаёт число лучей (1–4), угол — закрутку в спираль. Видно в предпросмотре, если на ленте 3D-карта.")
             }
         }
     }

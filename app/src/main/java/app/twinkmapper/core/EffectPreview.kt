@@ -9,7 +9,16 @@ package app.twinkmapper.core
  * Точки предпросмотра: координаты 0..255, как xy[i] в прошивке, и размеры [w], [h] (mm.w, mm.h).
  * Сюда же позже можно подставить настоящую раскладку ленты после калибровки.
  */
-class PreviewLayout(val x: IntArray, val y: IntArray, val w: Int = 255, val h: Int = 255) {
+class PreviewLayout(
+    val x: IntArray, val y: IntArray, val w: Int = 255, val h: Int = 255,
+    /** 3D-карта: глубина; null - плоская. При 3D [y] растёт вверх. */
+    val z: IntArray? = null,
+) {
+    /** Угол вокруг ствола 0..255, как z3ang в прошивке. */
+    val ang: IntArray = IntArray(if (z == null) 0 else x.size) {
+        (kotlin.math.atan2(z!![it] - 127.5f, x[it] - 127.5f) * 40.7437f + 256).toInt() and 0xFF
+    }
+
     init {
         require(x.size == y.size) { "x и y разной длины" }
     }
@@ -63,14 +72,17 @@ object EffectCatalog {
             EffectRenderer { l, scale, phase, out ->
                 for (k in 0 until l.size) {
                     // диагональный градиент: idx = countP + ((w * x / h) + y) * scale / 100
-                    val idx = (phase + ((l.w * l.x[k] / maxOf(1, l.h)) + l.y[k]) * scale / 100) and 0xFF
+                    val idx = (if (l.z != null) phase + l.ang[k] + l.y[k] * scale / 100
+                        else phase + ((l.w * l.x[k] / maxOf(1, l.h)) + l.y[k]) * scale / 100) and 0xFF
                     out[k] = EffectPalettes.color(pal, idx)
                 }
             }
         } else {
             EffectRenderer { l, scale, phase, out ->
                 for (k in 0 until l.size) {
-                    val n = FastNoise.inoise8((l.x[k] * scale / 10) and 0xFFFF, (l.y[k] * scale / 10) and 0xFFFF, phase and 0xFFFF)
+                    val z = l.z
+                    val n = if (z == null) FastNoise.inoise8((l.x[k] * scale / 10) and 0xFFFF, (l.y[k] * scale / 10) and 0xFFFF, phase and 0xFFFF)
+                    else FastNoise.inoise8((l.x[k] * scale / 10) and 0xFFFF, (l.y[k] * scale / 10 - phase) and 0xFFFF, (z[k] * scale / 10) and 0xFFFF)
                     val idx = if (contrast == 100) n else (128 + (n - 128) * contrast / 100).coerceIn(0, 255)
                     out[k] = EffectPalettes.color(pal, idx)
                 }

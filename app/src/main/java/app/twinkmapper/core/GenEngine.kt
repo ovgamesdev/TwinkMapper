@@ -196,27 +196,33 @@ object GenEngine {
     }
 
     /** Цвет (ARGB) светодиода [i] в точке ([x], [y]); [scale] и [phase] (16 бит) как у встроенных эффектов (genPixel). */
-    fun pixel(e: GenEffect, pal: IntArray, scale: Int, phase: Int, i: Int, x: Int, y: Int): Int {
+    fun pixel(e: GenEffect, pal: IntArray, scale: Int, phase: Int, i: Int, x: Int, y: Int, z: Int = -1, ang: Int = 0): Int {
         val ph = if (e.flags and 4 != 0) (0 - phase) and 0xFFFF else phase and 0xFFFF
         val sh = e.flags and 3
         val p = e.p
         val idx: Int
         when (e.type) {
-            LINE -> {
+            LINE -> if (z >= 0 && e.flags and 8 != 0) {
+                idx = shape((ph + ang * (1 + scale / 64) + y * p[0] / 128) and 0xFF, sh)
+            } else {
                 val c = sin8(p[0] + 64) - 128
                 val s = sin8(p[0]) - 128
                 val v = ((x - 128) * c + (y - 128) * s + 32768) shr 7
                 idx = shape((ph + v * scale / 100) and 0xFF, sh)
             }
             RADIAL -> {
-                val d = dist(x - p[0], y - p[1])
+                var d = dist(x - p[0], y - p[1])
+                if (z >= 0) d = dist(d, z - 128)
                 idx = shape((ph + d * scale / 50) and 0xFF, sh)
             }
             NOISE -> {
-                var n = FastNoise.inoise8((x * scale / 10) and 0xFFFF, (y * scale / 10) and 0xFFFF, ph)
+                var n = if (z < 0) FastNoise.inoise8((x * scale / 10) and 0xFFFF, (y * scale / 10) and 0xFFFF, ph)
+                else FastNoise.inoise8((x * scale / 10) and 0xFFFF, (y * scale / 10 - ph) and 0xFFFF, (z * scale / 10) and 0xFFFF)
                 if (p[0] != 0) {
-                    val n2 = FastNoise.inoise8(
+                    val n2 = if (z < 0) FastNoise.inoise8(
                         (x * scale / 5 + 1000) and 0xFFFF, (y * scale / 5 + 1000) and 0xFFFF, (ph * 2) and 0xFFFF,
+                    ) else FastNoise.inoise8(
+                        (x * scale / 5 + 1000) and 0xFFFF, (y * scale / 5 + 1000 - ph * 2) and 0xFFFF, (z * scale / 5) and 0xFFFF,
                     )
                     n = (2 * n + n2) / 3
                 }
@@ -227,7 +233,9 @@ object GenEngine {
             PLASMA -> {
                 val ax = x * p[0] * scale / 800
                 val ay = y * p[1] * scale / 800
-                val ad = dist(x - 128, y - 128) * p[2] * scale / 800
+                var rd = dist(x - 128, y - 128)
+                if (z >= 0) rd = dist(rd, z - 128)
+                val ad = rd * p[2] * scale / 800
                 val s1 = sin8((ax + ph) and 0xFF)
                 val s2 = sin8((ay + ph + (ph shr 1)) and 0xFF)
                 val s3 = sin8((ad - ph) and 0xFF)
@@ -261,7 +269,7 @@ class GenRenderer(private val effect: GenEffect) : EffectRenderer {
 
     override fun render(layout: PreviewLayout, scale: Int, phase: Int, out: IntArray) {
         for (k in 0 until layout.size) {
-            out[k] = GenEngine.pixel(effect, pal, scale.coerceIn(0, 255), phase and 0xFFFF, k, layout.x[k], layout.y[k])
+            out[k] = GenEngine.pixel(effect, pal, scale.coerceIn(0, 255), phase and 0xFFFF, k, layout.x[k], layout.y[k], layout.z?.get(k) ?: -1, layout.ang.getOrElse(k) { 0 })
         }
     }
 }

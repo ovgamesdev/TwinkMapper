@@ -988,6 +988,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * null, если карта ещё не расставлена целиком (или фото нет): тогда показывается условная сетка.
      */
     fun previewLayout(): PreviewLayout? {
+        // на ленте 3D: предпросмотр по той же модели
+        val model = tree3d
+        if (model != null && model.points.size == ledCount && activeId?.let { uploadedKind(it) } == "3d") {
+            val p = model.points
+            return PreviewLayout(IntArray(p.size) { p[it].x }, IntArray(p.size) { p[it].y }, z = IntArray(p.size) { p[it].z })
+        }
         val img = image ?: return null
         val a = active ?: return null
         val n = a.ledCount

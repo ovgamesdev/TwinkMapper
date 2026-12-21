@@ -1,5 +1,11 @@
 package app.twinkmapper.ui
 
+import kotlin.math.hypot
+import kotlin.math.sin
+import kotlin.math.cos
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -66,7 +72,14 @@ fun EffectPreview(
         }
     }
 
-    Canvas(modifier) {
+    var yaw by remember { mutableFloatStateOf(0f) }
+    val turn = if (layout.z == null) Modifier else Modifier.pointerInput(Unit) {
+        detectHorizontalDragGestures { change, dx ->
+            change.consume()
+            yaw -= dx * 0.01f
+        }
+    }
+    Canvas(modifier.then(turn)) {
         renderer.render(layout, scale, phase, colors)
         val pad = size.minDimension * (if (animate) 0.08f else 0.1f)
         val w = size.width - 2 * pad
@@ -77,7 +90,17 @@ fun EffectPreview(
         val spanX = maxOf(1, layout.x.max() - minX).toFloat()
         val spanY = maxOf(1, layout.y.max() - minY).toFloat()
         val fit = if (realLayout != null) minOf(w / spanX, h / spanY) else 0f
-        fun pos(k: Int) = if (realLayout != null) {
+        // 3D: поворот вокруг ствола; глубина нужна для порядка и яркости точек
+        val z = layout.z
+        val depth = FloatArray(layout.size) { if (z == null) 0f else (layout.x[it] - 128) * sin(yaw) + (z[it] - 128) * cos(yaw) }
+        val radius = if (z == null) 0f else (0 until layout.size).maxOf { hypot(layout.x[it] - 128f, z[it] - 128f) }
+        val fit3 = if (z == null) 0f else minOf(w / maxOf(1f, 2 * radius), h / spanY)
+        fun pos(k: Int) = if (z != null) {
+            Offset(
+                pad + w / 2 + ((layout.x[k] - 128) * cos(yaw) - (z[k] - 128) * sin(yaw)) * fit3,
+                pad + (h - spanY * fit3) / 2 + (minY + spanY - layout.y[k]) * fit3,
+            )
+        } else if (realLayout != null) {
             Offset(
                 pad + (w - spanX * fit) / 2 + (layout.x[k] - minX) * fit,
                 pad + (h - spanY * fit) / 2 + (layout.y[k] - minY) * fit,
@@ -100,6 +123,9 @@ fun EffectPreview(
         } else {
             (minOf(w / (cols - 1).coerceAtLeast(1), h / (rows - 1).coerceAtLeast(1)) * 0.36f).coerceAtLeast(1.5f)
         }
-        for (k in 0 until layout.size) drawCircle(Color(colors[k]), r, pos(k))
+        for (k in (0 until layout.size).sortedBy { depth[it] }) {
+            val alpha = if (z == null) 1f else (0.65f + depth[k] / 300f).coerceIn(0.3f, 1f)
+            drawCircle(Color(colors[k]).copy(alpha = alpha), r, pos(k))
+        }
     }
 }
