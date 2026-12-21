@@ -28,28 +28,32 @@ class TreeResult(val theta: DoubleArray, val h: DoubleArray, val r: DoubleArray,
 class TreeMap(val width: Int, val height: Int, val anchors: List<Anchor>)
 
 /**
- * Сшивает сканы ёлки с разных сторон. Подбирает одну общую модель: для каждой камеры угол, расстояние и положение
- * оси в кадре, общее фокусное расстояние, профиль радиуса ёлки по высоте и для каждого светодиода азимут и высоту.
- * Подбор - метод Левенберга-Марквардта по ошибке проекции в кадры; светодиоды исключаются из общей системы
- * (дополнение Шура), поэтому и 500 штук считаются быстро. Непрозрачная подложка учтена условием видимости:
- * камера видит только обращённую к ней сторону ёлки.
+ * Сшивает сканы ёлки с разных сторон. Подбирает одну общую модель: для каждой камеры полное положение (угол вокруг
+ * ёлки, расстояние, высота, повороты, в том числе наклон вниз), общее фокусное расстояние и для каждого светодиода
+ * азимут, высоту и расстояние от ствола. Радиус лишь притягивается к плавному профилю ёлки: лента лежит на ветках,
+ * а не на идеальном конусе. Задняя сторона может просвечивать сквозь редкую ёлку, поэтому запрет на неё мягкий.
+ * Подбор - Левенберг-Марквардт с устойчивой к ложным точкам ошибкой; светодиоды исключаются из общей системы
+ * (дополнение Шура).
  */
 object TreeMerge {
     private const val TWO_PI = 2 * PI
     private const val MIN_POINTS = 8
     private const val MIN_SHARED = 3
-    private const val KNOTS = 5
-    private const val VIEW_PARAMS = 4 // угол, ln расстояния, cx, cy
-    private const val ROWS = 3
-    private const val HUBER = 4.0
-    private const val ITERATIONS = 60
-    private const val BAD_ERROR = 12.0
+    private const val KNOTS = 4
+    private const val CAM = 6 // угол, ln расстояния, высота, рыскание, наклон, крен
+    private const val LED = 3 // азимут, высота, ln радиуса
+    private const val FOCAL = 0.78 // в длинах длинной стороны кадра, обычная камера телефона
+    private const val PIXEL_SIGMA = 0.004 // ожидаемая ошибка точки в тех же долях
+    private const val CAUCHY = 2.0
+    private const val RADIUS_SIGMA = 0.4
+    private const val TYPICAL_RADIUS = 0.18 // в расстояниях до первой камеры
+    private const val SURROUND_SIGMA = 0.05
+    private const val Z_SPAN = 0.45
+    private const val ITERATIONS = 80
+    private const val BAD_ERROR = 0.012
 
-    private class Obs(val view: Int, val x: Double, val y: Double, val w: Double, val doubtful: Boolean)
-
-    private class Init(var cx: Double, var cy: Double, val r0: Double, val r1: Double) {
-        var phi = 0.0
-    }
+    /** [u], [v] - смещение от центра кадра в долях длинной стороны. */
+    private class Obs(val view: Int, val u: Double, val v: Double, val w: Double, val doubtful: Boolean)
 
     private fun wrap(a: Double): Double {
         var x = a % TWO_PI
@@ -60,188 +64,212 @@ object TreeMerge {
 
     private fun wrap2Pi(a: Double): Double = wrap(a).let { if (it < 0) it + TWO_PI else it }
 
-    private class Model(val obs: Array<List<Obs>>, val views: Int, val f0: Double, val zLo: Double, val zHi: Double) {
-        val g = DoubleArray(1 + views * VIEW_PARAMS + KNOTS) // ln f, камеры, ln радиусов в узлах
-        val p = Array(obs.size) { DoubleArray(2) } // азимут, высота
-        private val knot0 = 1 + views * VIEW_PARAMS
+    private class Model(val obs: Array<List<Obs>>, val views: Int) {
+        val g = DoubleArray(1 + views * CAM + KNOTS) // ln f, камеры, ln радиуса в узлах профиля
+        val p = Array(obs.size) { DoubleArray(LED) }
+        private val knot0 = 1 + views * CAM
 
-        fun radius(g: DoubleArray, z: Double): Double {
-            val t = ((z - zLo) / (zHi - zLo) * (KNOTS - 1)).coerceIn(0.0, KNOTS - 1.0)
+        fun profile(g: DoubleArray, z: Double): Double {
+            val t = ((z + Z_SPAN) / (2 * Z_SPAN) * (KNOTS - 1)).coerceIn(0.0, KNOTS - 1.0)
             val k = min(t.toInt(), KNOTS - 2)
-            return exp(g[knot0 + k] * (1 - (t - k)) + g[knot0 + k + 1] * (t - k))
+            return g[knot0 + k] * (1 - (t - k)) + g[knot0 + k + 1] * (t - k)
         }
 
-        /** Невязки одной точки: по x и y (тысячные доли кадра) и штраф «эту сторону камера не видит». */
-        private fun residual(o: Obs, g: DoubleArray, th: Double, z: Double, out: DoubleArray) {
-            val base = 1 + o.view * VIEW_PARAMS
+        /** Проекция точки в кадр камеры [o]: ошибки по x и y и мягкий штраф за вид сквозь ёлку. */
+        private fun reproject(o: Obs, g: DoubleArray, led: DoubleArray, out: DoubleArray) {
+            val c = 1 + o.view * CAM
             val f = exp(g[0])
-            val dist = exp(g[base + 1])
-            val r = radius(g, z)
-            val a = th - g[base]
-            val depth = max(dist - r * cos(a), 0.2 * dist)
-            out[0] = 1000 * o.w * (g[base + 2] + f * r * sin(a) / depth - o.x)
-            out[1] = 1000 * o.w * (g[base + 3] - f * z / depth - o.y)
-            out[2] = 30 * max(0.0, r / dist - cos(a))
+            val dist = exp(g[c + 1])
+            val r = exp(led[2])
+            val a = led[0] - g[c]
+            val right = r * sin(a)
+            val forward = dist - r * cos(a)
+            val up = led[1] - g[c + 2]
+            val yaw = g[c + 3]
+            val pitch = g[c + 4]
+            val roll = g[c + 5]
+            val forward2 = forward * cos(pitch) - up * sin(pitch)
+            val up2 = forward * sin(pitch) + up * cos(pitch)
+            val x = right * cos(yaw) - forward2 * sin(yaw)
+            val depth = max(right * sin(yaw) + forward2 * cos(yaw), 0.1)
+            val px = f * x / depth
+            val py = -f * up2 / depth
+            out[0] = (cos(roll) * px - sin(roll) * py - o.u) * o.w / PIXEL_SIGMA
+            out[1] = (sin(roll) * px + cos(roll) * py - o.v) * o.w / PIXEL_SIGMA
+            out[2] = 3 * max(0.0, r / dist - cos(a))
         }
 
         /** Слабые ограничения на общие параметры: задают начало отсчёта и не дают им уплыть. */
         private fun priors(g: DoubleArray): DoubleArray {
             val out = ArrayList<Double>()
-            out += 1000 * g[1]                       // угол первой камеры = 0
-            out += 1000 * g[2]                       // расстояние первой камеры = 1
-            for (v in 1 until views) out += 5 * g[1 + v * VIEW_PARAMS + 1]
-            out += 4 * (g[0] - ln(f0))
-            for (k in 1 until KNOTS - 1) out += 8 * (g[knot0 + k - 1] - 2 * g[knot0 + k] + g[knot0 + k + 1])
+            for (i in 0 until 3) out += 1000 * g[1 + i] // первая камера: угол 0, расстояние 1, высота 0
+            out += (g[0] - ln(FOCAL)) / 0.08
+            val sigma = doubleArrayOf(0.15, 0.15, 0.2, 0.35, 0.04)
+            for (v in 0 until views) for (i in 1 until CAM) out += g[1 + v * CAM + i] / sigma[i - 1]
+            for (k in 0 until KNOTS) out += (g[knot0 + k] - ln(TYPICAL_RADIUS)) / 0.8
+            for (k in 1 until KNOTS - 1) out += (g[knot0 + k - 1] - 2 * g[knot0 + k] + g[knot0 + k + 1]) / 0.3
+            // камеры окружают ёлку: без этого подбор может «съехать» все ракурсы на одну сторону
+            if (views >= 3) {
+                out += (0 until views).sumOf { cos(g[1 + it * CAM]) } / views / SURROUND_SIGMA
+                out += (0 until views).sumOf { sin(g[1 + it * CAM]) } / views / SURROUND_SIGMA
+            }
             return out.toDoubleArray()
         }
 
-        private fun huber(e: Double): Double = if (e <= HUBER) e * e else 2 * HUBER * e - HUBER * HUBER
+        private fun robust(e2: Double) = CAUCHY * CAUCHY * ln(1 + e2 / (CAUCHY * CAUCHY))
 
-        private fun ledCost(i: Int, g: DoubleArray, th: Double, z: Double): Double {
-            val res = DoubleArray(ROWS)
-            var c = 0.0
-            for (o in obs[i]) {
-                residual(o, g, th, z, res)
-                c += huber(hypot(res[0], res[1])) + res[2] * res[2]
+        private fun cost(g: DoubleArray, p: Array<DoubleArray>): Double {
+            val r = DoubleArray(3)
+            var sum = priors(g).sumOf { it * it }
+            for (i in obs.indices) {
+                if (obs[i].isEmpty()) continue
+                for (o in obs[i]) {
+                    reproject(o, g, p[i], r)
+                    sum += robust(r[0] * r[0] + r[1] * r[1]) + r[2] * r[2]
+                }
+                val d = (p[i][2] - profile(g, p[i][1])) / RADIUS_SIGMA
+                sum += d * d
             }
-            return c
+            return sum
         }
 
-        private fun cost(g: DoubleArray, p: Array<DoubleArray>): Double =
-            obs.indices.sumOf { ledCost(it, g, p[it][0], p[it][1]) } + priors(g).sumOf { it * it }
+        private class Normal(n: Int, ng: Int) {
+            val hgg = Array(ng) { DoubleArray(ng) }
+            val bg = DoubleArray(ng)
+            val hpp = Array(n) { Array(LED) { DoubleArray(LED) } }
+            val bp = Array(n) { DoubleArray(LED) }
+            val hpg = Array(n) { Array(LED) { DoubleArray(ng) } }
+        }
+
+        /**
+         * Добавляет в нормальные уравнения блок невязок [f], зависящий от светодиода [i] (-1 - ни от какого)
+         * и общих параметров [idx]. Производные численные. [weight] - веса строк.
+         */
+        private fun add(n: Normal, i: Int, idx: IntArray, r: DoubleArray, weight: DoubleArray, f: (DoubleArray) -> Unit) {
+            val eps = 1e-6
+            val rows = r.size
+            val tmp = DoubleArray(rows)
+            val locals = if (i >= 0) LED else 0
+            val vars = locals + idx.size
+            val j = Array(vars) { DoubleArray(rows) }
+            for (a in 0 until vars) {
+                val arr = if (a < locals) p[i] else g
+                val k = if (a < locals) a else idx[a - locals]
+                val old = arr[k]
+                arr[k] = old + eps
+                f(tmp)
+                arr[k] = old
+                for (q in 0 until rows) j[a][q] = (tmp[q] - r[q]) / eps * weight[q]
+            }
+            for (a in 0 until vars) {
+                var b0 = 0.0
+                for (q in 0 until rows) b0 += j[a][q] * r[q] * weight[q]
+                if (a < locals) n.bp[i][a] += b0 else n.bg[idx[a - locals]] += b0
+                for (b in 0 until vars) {
+                    var h = 0.0
+                    for (q in 0 until rows) h += j[a][q] * j[b][q]
+                    if (h == 0.0) continue
+                    when {
+                        a < locals && b < locals -> n.hpp[i][a][b] += h
+                        a < locals -> n.hpg[i][a][idx[b - locals]] += h
+                        b >= locals -> n.hgg[idx[a - locals]][idx[b - locals]] += h
+                    }
+                }
+            }
+        }
+
+        private fun linearize(): Normal {
+            val ng = g.size
+            val n = Normal(obs.size, ng)
+            val knots = IntArray(KNOTS) { knot0 + it }
+            val r = DoubleArray(3)
+            for (i in obs.indices) {
+                if (obs[i].isEmpty()) continue
+                for (o in obs[i]) {
+                    reproject(o, g, p[i], r)
+                    val w = 1 / sqrt(1 + (r[0] * r[0] + r[1] * r[1]) / (CAUCHY * CAUCHY))
+                    val idx = intArrayOf(0) + IntArray(CAM) { 1 + o.view * CAM + it }
+                    add(n, i, idx, r, doubleArrayOf(w, w, 1.0)) { reproject(o, g, p[i], it) }
+                }
+                val radius = { out: DoubleArray -> out[0] = (p[i][2] - profile(g, p[i][1])) / RADIUS_SIGMA }
+                val d = DoubleArray(1).also(radius)
+                add(n, i, knots, d, doubleArrayOf(1.0), radius)
+            }
+            val pr = priors(g)
+            add(n, -1, IntArray(ng) { it }, pr, DoubleArray(pr.size) { 1.0 }) { priors(g).copyInto(it) }
+            return n
+        }
 
         fun solve(): Double {
             val ng = g.size
             var lambda = 1e-3
             var best = cost(g, p)
-            val eps = 1e-6
             for (iteration in 0 until ITERATIONS) {
-                val hgg = Array(ng) { DoubleArray(ng) }
-                val bg = DoubleArray(ng)
-                val hpp = Array(obs.size) { DoubleArray(3) }
-                val bp = Array(obs.size) { DoubleArray(2) }
-                val hpg = Array(obs.size) { Array(2) { DoubleArray(ng) } }
-                val r0 = DoubleArray(ROWS)
-                val r1 = DoubleArray(ROWS)
-                for (i in obs.indices) for (o in obs[i]) {
-                    val th = p[i][0]
-                    val z = p[i][1]
-                    residual(o, g, th, z, r0)
-                    val e = hypot(r0[0], r0[1])
-                    val hw = if (e <= HUBER) 1.0 else sqrt(HUBER / e)
-                    val jp = Array(2) { DoubleArray(ROWS) }
-                    for (a in 0 until 2) {
-                        residual(o, g, if (a == 0) th + eps else th, if (a == 1) z + eps else z, r1)
-                        for (q in 0 until ROWS) jp[a][q] = (r1[q] - r0[q]) / eps
+                val n = linearize()
+                var gain = -1.0
+                while (gain < 0 && lambda < 1e8) {
+                    val s = Array(ng) { n.hgg[it].copyOf() }
+                    val rhs = DoubleArray(ng) { -n.bg[it] }
+                    for (j in 0 until ng) s[j][j] += lambda * (n.hgg[j][j] + 1e-3)
+                    val inv = Array(obs.size) { i ->
+                        val a = Array(LED) { n.hpp[i][it].copyOf() }
+                        for (d in 0 until LED) a[d][d] = a[d][d] * (1 + lambda) + 1e-6
+                        invert3(a)
                     }
-                    // от общих параметров точка зависит только через фокус, свою камеру и узлы радиуса
-                    val base = 1 + o.view * VIEW_PARAMS
-                    val idx = intArrayOf(0, base, base + 1, base + 2, base + 3) + IntArray(KNOTS) { knot0 + it }
-                    val jg = Array(idx.size) { DoubleArray(ROWS) }
-                    for ((a, j) in idx.withIndex()) {
-                        val old = g[j]
-                        g[j] = old + eps
-                        residual(o, g, th, z, r1)
-                        g[j] = old
-                        for (q in 0 until ROWS) jg[a][q] = (r1[q] - r0[q]) / eps
-                    }
-                    for (q in 0 until ROWS) {
-                        val w = if (q < 2) hw else 1.0
-                        val res = r0[q] * w
-                        val p0 = jp[0][q] * w
-                        val p1 = jp[1][q] * w
-                        hpp[i][0] += p0 * p0; hpp[i][1] += p0 * p1; hpp[i][2] += p1 * p1
-                        bp[i][0] += p0 * res; bp[i][1] += p1 * res
-                        for ((a, j) in idx.withIndex()) {
-                            val x = jg[a][q] * w
-                            if (x == 0.0) continue
-                            bg[j] += x * res
-                            hpg[i][0][j] += p0 * x
-                            hpg[i][1][j] += p1 * x
-                            for ((b, k) in idx.withIndex()) hgg[j][k] += x * jg[b][q] * w
-                        }
-                    }
-                }
-                val pr = priors(g)
-                for (j in 0 until ng) {
-                    val old = g[j]
-                    g[j] = old + eps
-                    val pj = priors(g)
-                    g[j] = old
-                    val dj = DoubleArray(pr.size) { (pj[it] - pr[it]) / eps }
-                    for (q in pr.indices) {
-                        if (dj[q] == 0.0) continue
-                        bg[j] += dj[q] * pr[q]
-                        for (k in 0 until ng) {
-                            val old2 = g[k]
-                            g[k] = old2 + eps
-                            val d2 = (priors(g)[q] - pr[q]) / eps
-                            g[k] = old2
-                            hgg[j][k] += dj[q] * d2
-                        }
-                    }
-                }
-
-                var improved = false
-                while (!improved && lambda < 1e8) {
-                    val s = Array(ng) { hgg[it].copyOf() }
-                    val rhs = DoubleArray(ng) { -bg[it] }
-                    for (j in 0 until ng) s[j][j] += lambda * (hgg[j][j] + 1e-3)
-                    val inv = Array(obs.size) { DoubleArray(3) }
                     for (i in obs.indices) {
                         if (obs[i].isEmpty()) continue
-                        val a = hpp[i][0] * (1 + lambda) + 1e-6
-                        val b = hpp[i][1]
-                        val c = hpp[i][2] * (1 + lambda) + 1e-6
-                        val det = a * c - b * b
-                        inv[i][0] = c / det; inv[i][1] = -b / det; inv[i][2] = a / det
-                        val u = hpg[i][0]
-                        val v = hpg[i][1]
-                        for (j in 0 until ng) {
-                            val k0 = inv[i][0] * u[j] + inv[i][1] * v[j]
-                            val k1 = inv[i][1] * u[j] + inv[i][2] * v[j]
-                            if (k0 == 0.0 && k1 == 0.0) continue
-                            rhs[j] += k0 * bp[i][0] + k1 * bp[i][1]
-                            for (k in 0 until ng) s[j][k] -= k0 * u[k] + k1 * v[k]
+                        for (a in 0 until LED) for (j in 0 until ng) {
+                            var k = 0.0
+                            for (b in 0 until LED) k += n.hpg[i][b][j] * inv[i][b][a]
+                            if (k == 0.0) continue
+                            rhs[j] += k * n.bp[i][a]
+                            for (m in 0 until ng) s[j][m] -= k * n.hpg[i][a][m]
                         }
                     }
                     val dg = gauss(s, rhs)
-                    val ng2 = DoubleArray(ng) { g[it] + dg[it] }
-                    val np = Array(obs.size) { i ->
-                        var x = -bp[i][0]
-                        var y = -bp[i][1]
-                        for (j in 0 until ng) {
-                            x -= hpg[i][0][j] * dg[j]
-                            y -= hpg[i][1][j] * dg[j]
+                    val trialG = DoubleArray(ng) { g[it] + dg[it] }
+                    val trialP = Array(obs.size) { i ->
+                        val b = DoubleArray(LED) { a ->
+                            var x = -n.bp[i][a]
+                            for (j in 0 until ng) x -= n.hpg[i][a][j] * dg[j]
+                            x
                         }
-                        doubleArrayOf(
-                            p[i][0] + inv[i][0] * x + inv[i][1] * y,
-                            p[i][1] + inv[i][1] * x + inv[i][2] * y,
-                        )
+                        DoubleArray(LED) { a -> p[i][a] + (0 until LED).sumOf { inv[i][a][it] * b[it] } }
                     }
-                    val c = cost(ng2, np)
+                    val c = cost(trialG, trialP)
                     if (c < best) {
-                        improved = true
-                        val gain = (best - c) / best
+                        gain = (best - c) / best
                         best = c
-                        ng2.copyInto(g)
-                        for (i in p.indices) np[i].copyInto(p[i])
+                        trialG.copyInto(g)
+                        for (i in p.indices) trialP[i].copyInto(p[i])
                         lambda = max(lambda / 4, 1e-6)
-                        if (gain < 1e-6) return best
                     } else {
                         lambda *= 8
                     }
                 }
-                if (!improved) break
+                if (gain < 1e-5) break
             }
             return best
         }
 
-        /** Средняя ошибка проекции светодиода [i] по всем его кадрам. */
+        /** Типичная ошибка проекции светодиода [i] (медиана по кадрам), в долях кадра. */
         fun error(i: Int): Double {
-            val res = DoubleArray(ROWS)
-            return obs[i].sumOf { residual(it, g, p[i][0], p[i][1], res); hypot(res[0], res[1]) / it.w } / obs[i].size
+            val r = DoubleArray(3)
+            val e = obs[i].map { reproject(it, g, p[i], r); hypot(r[0], r[1]) / it.w * PIXEL_SIGMA }.sorted()
+            return e[(e.size - 1) / 2 + if (e.size == 2) 1 else 0]
         }
+    }
+
+    private fun invert3(m: Array<DoubleArray>): Array<DoubleArray> {
+        val c = Array(3) { i ->
+            DoubleArray(3) { j ->
+                m[(j + 1) % 3][(i + 1) % 3] * m[(j + 2) % 3][(i + 2) % 3] -
+                    m[(j + 1) % 3][(i + 2) % 3] * m[(j + 2) % 3][(i + 1) % 3]
+            }
+        }
+        val det = m[0][0] * c[0][0] + m[0][1] * c[1][0] + m[0][2] * c[2][0]
+        for (row in c) for (j in 0 until 3) row[j] /= det
+        return c
     }
 
     private fun gauss(a: Array<DoubleArray>, b: DoubleArray): DoubleArray {
@@ -268,57 +296,47 @@ object TreeMerge {
         return x
     }
 
-    /** Начальная ось и радиус (линейный по высоте кадра) по крайним точкам в горизонтальных полосах. */
-    private fun envelope(x: DoubleArray, y: DoubleArray): Init? {
-        val lo = y.min()
-        val hi = y.max()
-        if (hi - lo < 1e-6) return null
-        val nb = (x.size / 8).coerceIn(2, 10)
-        val bins = x.indices.groupBy { ((y[it] - lo) / (hi - lo) * nb).toInt().coerceAtMost(nb - 1) }
-            .values.filter { it.size >= 3 }
-        if (bins.isEmpty()) return null
-        val mids = bins.map { b -> (b.minOf { x[it] } + b.maxOf { x[it] }) / 2 }
-        val half = bins.map { b -> (b.maxOf { x[it] } - b.minOf { x[it] }) / 2 }
-        val ys = bins.map { b -> b.sumOf { y[it] } / b.size }
-        val my = ys.average()
-        val mr = half.average()
-        val vy = ys.sumOf { (it - my) * (it - my) }
-        val r1 = if (vy > 1e-9) ys.indices.sumOf { (ys[it] - my) * (half[it] - mr) } / vy else 0.0
-        return Init(mids.average(), y.average(), mr - r1 * my, r1)
-    }
-
-    /** Начальное приближение для фокуса [f]; null, если какой-то ракурс не связан с остальными общими светодиодами. */
-    private fun start(obs: Array<List<Obs>>, init: List<Init>, f: Double, dir: Int): Model? {
-        val views = init.size
-        val cy = DoubleArray(views) { init[it].cy }
-        val phi = DoubleArray(views)
-        val half = { o: Obs -> max(init[o.view].r0 + init[o.view].r1 * o.y, 0.02) }
-        val beta = { o: Obs -> asin(((o.x - init[o.view].cx) / half(o)).coerceIn(-1.0, 1.0)) }
-        val height = { o: Obs -> (cy[o.view] - o.y) / f }
+    /**
+     * Начальное приближение. [dir] = +-1 - ровный обход в эту сторону, 0 - камеры ставятся по общим светодиодам
+     * (для любого порядка и числа ракурсов). [pitch] - начальный наклон телефона вниз.
+     * null, если какой-то ракурс не связан с остальными.
+     */
+    private fun start(obs: Array<List<Obs>>, views: Int, dir: Int, pitch: Double): Model? {
+        val all = obs.flatMap { it }
+        val byView = (0 until views).map { k -> all.filter { it.view == k } }
+        val mid = DoubleArray(views) { k ->
+            val u = byView[k].map { it.u }.sorted()
+            (u[u.size / 50] + u[u.size - 1 - u.size / 50]) / 2
+        }
+        val half = max((0 until views).maxOf { k -> byView[k].maxOf { abs(it.u - mid[k]) } }, 0.02)
+        val meanV = DoubleArray(views) { k -> byView[k].sumOf { it.v } / byView[k].size }
+        val bottom = all.maxOf { it.v }
+        val top = all.minOf { it.v }
+        // ёлка сужается кверху: грубая ширина на высоте точки
+        val beta = { o: Obs ->
+            val width = half * (0.2 + 0.8 * (o.v - top) / max(bottom - top, 1e-6))
+            asin(((o.u - mid[o.view]) / (width + 0.03)).coerceIn(-1.0, 1.0))
+        }
+        val phi = DoubleArray(views) { dir * TWO_PI * it / views }
         val placed = BooleanArray(views)
         placed[0] = true
 
-        // ставим камеру [k] по светодиодам, общим с уже поставленными; возвращает их число
         fun place(k: Int, apply: Boolean): Int {
             var sx = 0.0
             var sy = 0.0
-            val dz = ArrayList<Double>()
+            var count = 0
             for (list in obs) {
                 val mine = list.firstOrNull { it.view == k } ?: continue
-                val others = list.filter { it.view != k && placed[it.view] }
-                if (others.isEmpty()) continue
-                for (o in others) {
+                for (o in list) {
+                    if (o.view == k || !placed[o.view]) continue
                     val d = phi[o.view] + beta(o) - beta(mine)
-                    sx += cos(d) * mine.w * o.w
-                    sy += sin(d) * mine.w * o.w
+                    sx += cos(d)
+                    sy += sin(d)
+                    count++
                 }
-                dz += others.sumOf { height(it) } / others.size - height(mine)
             }
-            if (apply && dz.size >= MIN_SHARED) {
-                phi[k] = atan2(sy, sx)
-                cy[k] += dz.sorted()[dz.size / 2] * f
-            }
-            return dz.size
+            if (apply && dir == 0 && count >= MIN_SHARED) phi[k] = atan2(sy, sx)
+            return count
         }
         repeat(views - 1) {
             val k = (0 until views).filter { !placed[it] }.maxByOrNull { place(it, false) }!!
@@ -326,30 +344,23 @@ object TreeMerge {
             placed[k] = true
         }
         repeat(4) { for (k in 1 until views) place(k, true) }
-        // при узком перекрытии подбор застревает в ложном минимуме, поэтому пробуем и ровный обход в обе стороны
-        if (dir != 0) for (k in 0 until views) phi[k] = dir * TWO_PI * k / views
 
-        val zs = obs.flatMap { list -> list.map(height) }
-        val zLo = zs.min()
-        val zHi = max(zs.max(), zLo + 1e-3)
-        val m = Model(obs, views, f, zLo, zHi)
-        m.g[0] = ln(f)
+        val m = Model(obs, views)
+        m.g[0] = ln(FOCAL)
         for (k in 0 until views) {
-            val base = 1 + k * VIEW_PARAMS
-            m.g[base] = phi[k]
-            m.g[base + 2] = init[k].cx
-            m.g[base + 3] = cy[k]
+            val c = 1 + k * CAM
+            m.g[c] = phi[k]
+            m.g[c + 2] = if (k == 0) 0.0 else tan(pitch)
+            m.g[c + 3] = -atan(mid[k] / FOCAL)
+            m.g[c + 4] = pitch
         }
-        for (q in 0 until KNOTS) {
-            val z = zLo + (zHi - zLo) * q / (KNOTS - 1)
-            val r = init.indices.sumOf { k -> max(init[k].r0 + init[k].r1 * (cy[k] - z * f), 0.02) } / views / f
-            m.g[1 + views * VIEW_PARAMS + q] = ln(r)
-        }
+        for (q in 0 until KNOTS) m.g[1 + views * CAM + q] = ln(TYPICAL_RADIUS)
         for (i in obs.indices) {
             val list = obs[i]
             if (list.isEmpty()) continue
-            m.p[i][0] = atan2(list.sumOf { sin(phi[it.view] + beta(it)) * it.w }, list.sumOf { cos(phi[it.view] + beta(it)) * it.w })
-            m.p[i][1] = list.sumOf(height) / list.size
+            m.p[i][0] = atan2(list.sumOf { sin(phi[it.view] + beta(it)) }, list.sumOf { cos(phi[it.view] + beta(it)) })
+            m.p[i][1] = list.sumOf { -(it.v - meanV[it.view]) / FOCAL } / list.size
+            m.p[i][2] = ln(TYPICAL_RADIUS)
         }
         return m
     }
@@ -357,85 +368,151 @@ object TreeMerge {
     /** null - сшить нельзя: меньше двух ракурсов с точками или у какого-то нет общих светодиодов с остальными. */
     fun merge(views: List<TreeView>, n: Int): TreeResult? {
         val obs = Array(n) { ArrayList<Obs>() }
-        val init = ArrayList<Init>()
+        var count = 0
         for (v in views) {
             val pts = v.anchors.filter { it.led in 0 until n }.distinctBy { it.led }
             if (pts.size < MIN_POINTS) continue
             val side = max(v.width, v.height).toDouble()
-            val x = DoubleArray(pts.size) { pts[it].x * v.width / side }
-            val y = DoubleArray(pts.size) { pts[it].y * v.height / side }
-            val e = envelope(x, y) ?: continue
-            for ((q, a) in pts.withIndex()) {
+            for (a in pts) {
                 val doubt = a.kind == Anchor.DOUBTFUL
-                obs[a.led].add(Obs(init.size, x[q], y[q], if (doubt) 0.4 else 1.0, doubt))
+                obs[a.led].add(Obs(count, (a.x - 0.5) * v.width / side, (a.y - 0.5) * v.height / side, if (doubt) 0.4 else 1.0, doubt))
             }
-            init += e
+            count++
         }
-        if (init.size < 2) return null
+        if (count < 2) return null
 
         val all: Array<List<Obs>> = Array(n) { obs[it] }
         var model: Model? = null
         var best = Double.MAX_VALUE
-        for (f in doubleArrayOf(0.5, 0.75, 1.15)) for (dir in intArrayOf(0, 1, -1)) {
-            val m = start(all, init, f, dir) ?: return null
+        // у подбора есть ложные минимумы, поэтому несколько стартов и берётся лучший
+        for (dir in intArrayOf(0, 1, -1)) for (pitch in doubleArrayOf(0.0, 0.4)) {
+            val m = start(all, count, dir, pitch) ?: return null
             val c = m.solve()
             if (c < best) {
                 best = c
                 model = m
             }
         }
-        return result(model!!, init.size, n)
+        return result(model ?: return null, count, n)
     }
 
-    private fun result(m: Model, views: Int, n: Int): TreeResult {
+    /**
+     * Убирает из [idx] точки, выпрыгивающие из линии ленты (ложное срабатывание, принятое за светодиод): пока самая
+     * далёкая от прямой между соседями дальше трёх обычных шагов. Возвращает убранные номера.
+     */
+    private fun removeSpikes(idx: MutableList<Int>, theta: DoubleArray, h: DoubleArray, r: DoubleArray): List<Int> {
+        fun point(i: Int) = doubleArrayOf(r[i] * sin(theta[i]), r[i] * cos(theta[i]), h[i])
+        fun distance(a: DoubleArray, b: DoubleArray) = sqrt((0 until 3).sumOf { (a[it] - b[it]) * (a[it] - b[it]) })
+        val steps = idx.zipWithNext().filter { it.second - it.first == 1 }.map { distance(point(it.first), point(it.second)) }.sorted()
+        if (steps.isEmpty()) return emptyList()
+        val limit = 3 * steps[steps.size / 2]
+        val removed = ArrayList<Int>()
+        while (idx.size > 2) {
+            var worst = -1
+            var far = limit
+            for (q in 1 until idx.size - 1) {
+                val a = point(idx[q - 1])
+                val b = point(idx[q + 1])
+                val t = (idx[q] - idx[q - 1]).toDouble() / (idx[q + 1] - idx[q - 1])
+                val d = distance(point(idx[q]), DoubleArray(3) { a[it] + (b[it] - a[it]) * t })
+                if (d > far) {
+                    far = d
+                    worst = q
+                }
+            }
+            if (worst < 0) break
+            removed += idx.removeAt(worst)
+        }
+        return removed
+    }
+
+    private fun result(m: Model, views: Int, n: Int): TreeResult? {
         val theta = DoubleArray(n)
         val h = DoubleArray(n)
-        val kinds = IntArray(n) { Anchor.MANUAL }
-        val known = (0 until n).filter { m.obs[it].isNotEmpty() }
-        var doubtful = 0
+        val r = DoubleArray(n)
+        val known = BooleanArray(n)
+        var seen = 0
         var errorSum = 0.0
-        for (i in known) {
+        for (i in 0 until n) {
+            if (m.obs[i].isEmpty()) continue
+            seen++
+            val e = m.error(i)
+            errorSum += min(e, 5 * BAD_ERROR)
             theta[i] = wrap2Pi(m.p[i][0])
             h[i] = m.p[i][1]
-            val e = m.error(i)
-            errorSum += e
-            val list = m.obs[i]
-            val edge = list.size == 1 && cos(theta[i] - m.g[1 + list[0].view * VIEW_PARAMS]) < 0.25
-            val bad = e > BAD_ERROR || edge || list.all { it.doubtful }
-            kinds[i] = if (bad) Anchor.DOUBTFUL else Anchor.DETECTED
-            if (bad) doubtful++
+            r[i] = min(exp(m.p[i][2]), 1.5 * exp(m.profile(m.g, h[i])))
+            // не сошедшиеся с кадрами не показываем где попало, а достраиваем по соседям
+            known[i] = e <= BAD_ERROR && !m.obs[i].all { it.doubtful }
+        }
+        val idx = (0 until n).filter { known[it] }
+        if (idx.size < 2) return null
+
+        // Видимый одним ракурсом может быть и спереди, и за стволом. Выбираем сразу по всей ленте (динамическое
+        // программирование): так, чтобы путь по светодиодам был самым коротким.
+        val options = idx.map { i ->
+            if (m.obs[i].size > 1) doubleArrayOf(theta[i])
+            else doubleArrayOf(theta[i], wrap2Pi(2 * m.g[1 + m.obs[i][0].view * CAM] + PI - theta[i]))
+        }
+        val cost = options.map { DoubleArray(it.size) }
+        val from = options.map { IntArray(it.size) }
+        for (q in 1 until idx.size) {
+            val i = idx[q]
+            val j = idx[q - 1]
+            for (a in options[q].indices) {
+                val length = DoubleArray(options[q - 1].size) { b ->
+                    val t = options[q][a]
+                    val u = options[q - 1][b]
+                    val dx = r[i] * sin(t) - r[j] * sin(u)
+                    val dy = r[i] * cos(t) - r[j] * cos(u)
+                    cost[q - 1][b] + sqrt(dx * dx + dy * dy + (h[i] - h[j]) * (h[i] - h[j])) / (i - j)
+                }
+                from[q][a] = length.indices.minByOrNull { length[it] }!!
+                cost[q][a] = length[from[q][a]]
+            }
+        }
+        var pick = cost.last().indices.minByOrNull { cost.last()[it] }!!
+        for (q in idx.indices.reversed()) {
+            theta[idx[q]] = options[q][pick]
+            pick = from[q][pick]
         }
 
-        // не увиденные никем: вдоль ленты по (азимут, высота); обычный шаг азимута подсказывает, сколько витков в пропуске
-        val steps = known.zipWithNext().filter { it.second - it.first == 1 }.map { wrap(theta[it.second] - theta[it.first]) }.sorted()
+        removeSpikes(idx.toMutableList(), theta, h, r).forEach { known[it] = false }
+        val good = idx.filter { known[it] }
+
+        // остальные: вдоль ленты по (азимут, высота); обычный шаг азимута подсказывает, сколько витков в пропуске
+        val steps = good.zipWithNext().filter { it.second - it.first == 1 }.map { wrap(theta[it.second] - theta[it.first]) }.sorted()
         val step = if (steps.isEmpty()) 0.0 else steps[steps.size / 2]
         for (i in 0 until n) {
-            if (m.obs[i].isNotEmpty()) continue
-            val a = known.lastOrNull { it < i }
-            val b = known.firstOrNull { it > i }
+            if (known[i]) continue
+            val a = good.lastOrNull { it < i }
+            val b = good.firstOrNull { it > i }
             if (a == null || b == null) {
                 val c = a ?: b!!
                 theta[i] = wrap2Pi(theta[c] + step * (i - c))
                 h[i] = h[c]
+                r[i] = r[c]
             } else {
                 val t = (i - a).toDouble() / (b - a)
                 val expected = step * (b - a)
-                val diff = expected + wrap(theta[b] - theta[a] - expected)
-                theta[i] = wrap2Pi(theta[a] + diff * t)
+                theta[i] = wrap2Pi(theta[a] + (expected + wrap(theta[b] - theta[a] - expected)) * t)
                 h[i] = h[a] + (h[b] - h[a]) * t
+                r[i] = r[a] + (r[b] - r[a]) * t
             }
+        }
+        val kinds = IntArray(n) {
+            if (known[it]) Anchor.DETECTED else if (m.obs[it].isEmpty()) Anchor.MANUAL else Anchor.DOUBTFUL
         }
         val report = TreeReport(
             ledCount = n,
-            seen = known.size,
-            seenTwice = known.count { m.obs[it].size >= 2 },
-            filled = n - known.size,
-            doubtful = doubtful,
+            seen = seen,
+            seenTwice = (0 until n).count { m.obs[it].size >= 2 },
+            filled = n - seen,
+            doubtful = kinds.count { it == Anchor.DOUBTFUL },
             usedViews = views,
-            error = errorSum / known.size,
-            viewAnglesDeg = (0 until views).map { Math.toDegrees(wrap2Pi(m.g[1 + it * VIEW_PARAMS])) },
+            error = 1000 * errorSum / seen,
+            viewAnglesDeg = (0 until views).map { Math.toDegrees(wrap2Pi(m.g[1 + it * CAM])) },
         )
-        return TreeResult(theta, h, DoubleArray(n) { m.radius(m.g, h[it]) }, kinds, report)
+        return TreeResult(theta, h, r, kinds, report)
     }
 
     /**
