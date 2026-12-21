@@ -27,6 +27,24 @@ class GenEffect(
         require(p.size == 3) { "параметров формы должно быть три" }
     }
 
+    /** Копия с изменёнными полями (для редактора). */
+    fun copy(
+        type: Int = this.type,
+        p: IntArray = this.p,
+        flags: Int = this.flags,
+        points: List<GenPoint> = this.points,
+        name: String = this.name,
+        fav: Boolean = this.fav,
+        scale: Int = this.scale,
+        speed: Int = this.speed,
+    ) = GenEffect(type, p.copyOf(), flags, points, name, fav, scale, speed)
+
+    override fun equals(other: Any?): Boolean = other is GenEffect && type == other.type && p.contentEquals(other.p) &&
+        flags == other.flags && points == other.points && name == other.name && fav == other.fav &&
+        scale == other.scale && speed == other.speed
+
+    override fun hashCode(): Int = listOf(type, p.toList(), flags, points, name, fav, scale, speed).hashCode()
+
     /** Корректен ли эффект (те же условия, что genValid в прошивке). */
     fun isValid(): Boolean {
         if (type !in 0 until GenEngine.TYPES || points.size !in 2..GenEngine.MAX_PTS) return false
@@ -148,6 +166,9 @@ object GenEngine {
         }
         return pal
     }
+
+    /** Цвет (RGB) палитры [pal] из [buildPalette] в точке [index] 0..255, для полосы палитры в редакторе. */
+    fun colorAt(pal: IntArray, index: Int): Int = palColor(pal, index and 0xFF)
 
     /** Цвет палитры в точке [index] с линейным смешиванием (genPalColor), RGB без прозрачности. */
     private fun palColor(pal: IntArray, index: Int): Int {

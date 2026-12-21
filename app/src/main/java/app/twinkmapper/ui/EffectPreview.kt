@@ -23,6 +23,8 @@ import app.twinkmapper.core.PreviewLayout
  * Предпросмотр эффекта: точки гирлянды на тёмном фоне, цвета считаются так же, как на ленте (см. EffectPreview.kt в core).
  * [renderer] можно подставить свой (генератор эффектов), по умолчанию берётся встроенный эффект [index].
  * При [animate] = false рисуется один кадр (для миниатюр в меню). [contrast] усиливает шум, см. [EffectCatalog.renderer].
+ * [realLayout] - настоящая раскладка ленты (координаты, как на ленте): точки рисуются по ней с одинаковым масштабом
+ * по осям; без неё берётся условная сетка [cols] x [rows]. [keepPhase]: не начинать анимацию заново при смене [renderer].
  */
 @Composable
 fun EffectPreview(
@@ -35,14 +37,19 @@ fun EffectPreview(
     rows: Int = 7,
     contrast: Int = 100,
     renderer: EffectRenderer = remember(index, contrast) { EffectCatalog.renderer(index, contrast) },
+    realLayout: PreviewLayout? = null,
+    keepPhase: Boolean = false,
 ) {
-    val layout = remember(cols, rows) { PreviewLayout.grid(cols, rows) }
+    val grid = remember(cols, rows) { PreviewLayout.grid(cols, rows) }
+    val layout = realLayout ?: grid
     val colors = remember(layout) { IntArray(layout.size) }
-    var phase by remember(renderer) { mutableIntStateOf(0) }
+    // при смене эффекта анимация начинается с нуля; в редакторе (keepPhase) правки идут без скачка кадра
+    val phaseKey: Any = if (keepPhase) Unit else renderer
+    var phase by remember(phaseKey) { mutableIntStateOf(0) }
     val speedNow by rememberUpdatedState(speed)
 
     if (animate) {
-        LaunchedEffect(renderer) {
+        LaunchedEffect(phaseKey) {
             val frameNs = EffectCatalog.FRAME_MS * 1_000_000L
             var last = withFrameNanos { it }
             var acc = 0L
@@ -64,7 +71,20 @@ fun EffectPreview(
         val pad = size.minDimension * (if (animate) 0.08f else 0.1f)
         val w = size.width - 2 * pad
         val h = size.height - 2 * pad
-        fun pos(k: Int) = Offset(pad + layout.x[k] / 255f * w, pad + layout.y[k] / 255f * h)
+        // у настоящей раскладки масштаб один по обеим осям, фигура по центру; у сетки - на весь холст
+        val minX = layout.x.min()
+        val minY = layout.y.min()
+        val spanX = maxOf(1, layout.x.max() - minX).toFloat()
+        val spanY = maxOf(1, layout.y.max() - minY).toFloat()
+        val fit = if (realLayout != null) minOf(w / spanX, h / spanY) else 0f
+        fun pos(k: Int) = if (realLayout != null) {
+            Offset(
+                pad + (w - spanX * fit) / 2 + (layout.x[k] - minX) * fit,
+                pad + (h - spanY * fit) / 2 + (layout.y[k] - minY) * fit,
+            )
+        } else {
+            Offset(pad + layout.x[k] / 255f * w, pad + layout.y[k] / 255f * h)
+        }
 
         drawRoundRect(Color(0xFF101014), cornerRadius = CornerRadius(size.minDimension * 0.08f))
         if (animate) {
@@ -74,7 +94,12 @@ fun EffectPreview(
             }
             drawPath(wire, Color(0xFF2A2A33), style = Stroke(width = 1.5f))
         }
-        val r = (minOf(w / (cols - 1).coerceAtLeast(1), h / (rows - 1).coerceAtLeast(1)) * 0.36f).coerceAtLeast(1.5f)
+        val r = if (realLayout != null) {
+            // радиус по среднему расстоянию между светодиодами: площадь фигуры на число точек
+            (kotlin.math.sqrt(spanX * fit * spanY * fit / layout.size.coerceAtLeast(1)) * 0.3f).coerceIn(2f, 14f)
+        } else {
+            (minOf(w / (cols - 1).coerceAtLeast(1), h / (rows - 1).coerceAtLeast(1)) * 0.36f).coerceAtLeast(1.5f)
+        }
         for (k in 0 until layout.size) drawCircle(Color(colors[k]), r, pos(k))
     }
 }

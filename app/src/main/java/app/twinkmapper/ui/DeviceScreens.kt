@@ -51,7 +51,6 @@ import app.twinkmapper.DeviceController
 import app.twinkmapper.MainViewModel
 import app.twinkmapper.ScheduleInfo
 import app.twinkmapper.core.EffectCatalog
-import app.twinkmapper.core.GenExamples
 import app.twinkmapper.core.GenRenderer
 import app.twinkmapper.core.GlobalEffectParams
 import app.twinkmapper.core.GtEffects
@@ -64,7 +63,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
-private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
         Switch(checked = checked, onCheckedChange = onChange)
@@ -72,7 +71,7 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
 }
 
 @Composable
-private fun SliderRow(
+internal fun SliderRow(
     label: String,
     value: Int,
     min: Int,
@@ -317,6 +316,11 @@ fun EffectsScreen(vm: MainViewModel) {
             return@Column
         }
 
+        if (d.editing != null) {
+            GenEditorScreen(vm)
+            return@Column
+        }
+
         // общие значения и их сброс на отдельной вкладке, чтобы не нажать случайно
         val globals = d.globals
         var page by rememberSaveable { mutableStateOf(0) }
@@ -390,16 +394,21 @@ fun EffectsScreen(vm: MainViewModel) {
         val e = d.effect
         // предпросмотр обновляется вместе с ползунками; пока параметры не пришли, берём значения по умолчанию
         val genFx = d.userFx?.effectAt(d.effectIndex)
+        val realLayout = remember(vm.anchors, vm.image, vm.ledCount, vm.skipFirst, vm.settings.flipY) { vm.previewLayout() }
         if (genFx != null) {
             EffectPreview(
                 d.effectIndex, e?.scale ?: genFx.scale, e?.speed ?: genFx.speed, Modifier.fillMaxWidth().height(180.dp),
-                renderer = remember(genFx) { GenRenderer(genFx) },
+                renderer = remember(genFx) { GenRenderer(genFx) }, realLayout = realLayout,
             )
         } else {
-            EffectPreview(d.effectIndex, e?.scale ?: DEFAULT_SCALE, e?.speed ?: DEFAULT_SPEED, Modifier.fillMaxWidth().height(180.dp))
+            EffectPreview(
+                d.effectIndex, e?.scale ?: DEFAULT_SCALE, e?.speed ?: DEFAULT_SPEED, Modifier.fillMaxWidth().height(180.dp),
+                realLayout = realLayout,
+            )
         }
         Text(
-            "Примерный вид: раскладка точек условная, цвета считаются так же, как в прошивке.",
+            if (realLayout != null) "Точки расставлены как на вашей карте ленты, цвета считаются так же, как в прошивке."
+            else "Примерный вид: раскладка точек условная (карта ленты не готова), цвета считаются так же, как в прошивке.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -420,7 +429,12 @@ fun EffectsScreen(vm: MainViewModel) {
                 onReset = if (g != null && e.ownSpeed) d::resetOwnSpeed else null,
             )
         }
-        GenExamplesSection()
+        if (d.userFx != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { d.startEditing(null) }) { Text("Создать эффект") }
+                if (genFx != null) OutlinedButton(onClick = { d.startEditing(d.effectIndex - GtEffects.COUNT) }) { Text("Изменить") }
+            }
+        }
     }
 }
 
@@ -469,24 +483,4 @@ private fun GlobalEffectParamsSection(d: DeviceController, g: GlobalEffectParams
             dismissButton = { TextButton(onClick = { confirm = 0 }) { Text("Отмена") } },
         )
     }
-}
-
-/** Примеры генератора эффектов: предпросмотр того, что позже можно будет сохранять на ленту. */
-@Composable
-private fun GenExamplesSection() {
-    var sel by remember { mutableStateOf(0) }
-    val ex = GenExamples.all[sel]
-    HorizontalDivider()
-    Text("Генератор эффектов (примеры)", style = MaterialTheme.typography.titleMedium)
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        GenExamples.all.forEachIndexed { i, g ->
-            FilterChip(selected = i == sel, onClick = { sel = i }, label = { Text(g.name) })
-        }
-    }
-    EffectPreview(0, ex.scale, ex.speed, Modifier.fillMaxWidth().height(180.dp), renderer = remember(ex) { GenRenderer(ex) })
-    Text(
-        "Пока только предпросмотр: на ленту эти эффекты не отправляются.",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
 }

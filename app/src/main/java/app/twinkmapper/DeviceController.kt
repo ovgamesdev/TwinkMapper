@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import app.twinkmapper.core.DeviceConfig
 import app.twinkmapper.core.Discovery
 import app.twinkmapper.core.EffectParams
+import app.twinkmapper.core.GenEditor
 import app.twinkmapper.core.GenEffect
 import app.twinkmapper.core.GenEngine
 import app.twinkmapper.core.GlobalEffectParams
@@ -35,6 +36,14 @@ data class GenInfo(val version: Int, val slots: List<GenEffect?>) {
 
     /** Эффект по общему номеру (22 и дальше - слоты); null для встроенных и свободных слотов. */
     fun effectAt(index: Int): GenEffect? = slots.getOrNull(index - GtEffects.COUNT)
+}
+
+/**
+ * Эффект-генератор в редакторе. [slot] - слот ленты, куда он сохранится (у нового эффекта - первый свободный);
+ * [original] - как эффект записан на ленте сейчас (null у нового), по нему видно, что правки есть.
+ */
+data class GenEditing(val slot: Int, val effect: GenEffect, val original: GenEffect?) {
+    val changed: Boolean get() = effect != original
 }
 
 /** Часы ленты и правила расписания вкл/выкл. */
@@ -81,6 +90,14 @@ class DeviceController(
 
     /** Пользовательские эффекты из слотов ленты; null - прошивка без генератора (или другой версии движка) либо слоты ещё не загружены. */
     var userFx by mutableStateOf<GenInfo?>(null)
+        private set
+
+    /** Открытый редактор эффекта-генератора; пока он открыт, приложение держит черновик на ленте. */
+    var editing by mutableStateOf<GenEditing?>(null)
+        private set
+
+    /** Идёт запись или удаление слота. */
+    var editorBusy by mutableStateOf(false)
         private set
 
     /** null — прошивка без расписания или оно ещё не загружено. */
@@ -132,6 +149,8 @@ class DeviceController(
         effect = null
         globals = null
         userFx = null
+        editing = null
+        editorBusy = false
         schedule = null
         loading = false
     }
@@ -486,6 +505,127 @@ class DeviceController(
         }
     }
 
+    // ---------- редактор эффектов-генераторов ----------
+
+    /**
+     * Открывает редактор: [slot] - слот существующего эффекта, null - новый эффект в первом свободном слоте.
+     * Черновик сразу уходит на ленту, в EEPROM ничего не пишется до [saveEditing].
+     */
+    fun startEditing(slot: Int?) {
+        val info = userFx ?: return
+        val target = slot ?: info.slots.indexOfFirst { it == null }
+        if (target < 0) {
+            onMessage("Все ${info.slots.size} слотов заняты: удалите один из своих эффектов")
+            return
+        }
+        val original = info.slots.getOrNull(target)
+        if (slot != null && original == null) return
+        val effect = original ?: GenEditor.newEffect(info.slots.mapNotNull { it?.name })
+        editing = GenEditing(target, effect, original)
+        keepDraft()
+    }
+
+    /** Новое состояние редактируемого эффекта; корректный эффект сразу показывается на ленте. */
+    fun editEffect(e: GenEffect) {
+        val ed = editing ?: return
+        editing = ed.copy(effect = e)
+        if (e.isValid()) enqueue(DRAFT_KEY, GtProtocol.genDraft(e))
+    }
+
+    /** Повторяет черновик: лента держит его 30 секунд после последнего пакета, пока редактор открыт, его освежают. */
+    fun keepDraft() {
+        val e = editing?.effect ?: return
+        if (e.isValid()) enqueue(DRAFT_KEY, GtProtocol.genDraft(e))
+    }
+
+    /** Закрывает редактор без сохранения: лента возвращается к выбранному эффекту. */
+    fun closeEditing() {
+        if (editing == null) return
+        editing = null
+        synchronized(pending) { pending.remove(DRAFT_KEY) }
+        selectEffect(effectIndex)
+    }
+
+    /**
+     * Записывает эффект в слот и проверяет чтением: запись повторяется, пока лента не вернёт те же байты.
+     * Успех - редактор закрывается и на ленте показывается сохранённый эффект.
+     */
+    fun saveEditing() {
+        val ed = editing ?: return
+        val e = ed.effect
+        if (editorBusy || !GenEditor.canSave(e)) return
+        val gen = epoch
+        editorBusy = true
+        synchronized(pending) { pending.remove(DRAFT_KEY) }
+        scope.launch {
+            val h = host()
+            val p = port()
+            try {
+                var saved = false
+                for (attempt in 0 until 3) {
+                    if (!net { TwinkClient(h, p).writeGenSlot(ed.slot, e) }) continue
+                    val back = net { TwinkClient(h, p).queryGenSlot(ed.slot) }.effect
+                    if (back != null && back.toBytes().contentEquals(e.toBytes())) {
+                        saved = true
+                        break
+                    }
+                }
+                if (gen != epoch) return@launch
+                if (saved) {
+                    userFx = userFx?.let { info -> info.copy(slots = info.slots.toMutableList().also { it[ed.slot] = e }) }
+                    editing = null
+                    selectEffect(GtEffects.slotIndex(ed.slot))
+                    onMessage("Эффект «${e.name}» сохранён в слот ${ed.slot + 1}")
+                } else {
+                    keepDraft()
+                    onMessage("Лента не приняла эффект. Проверьте связь и повторите")
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (x: Exception) {
+                if (gen == epoch) {
+                    keepDraft()
+                    onMessage(describe(x))
+                }
+            } finally {
+                if (gen == epoch) editorBusy = false
+            }
+        }
+    }
+
+    /** Удаляет эффект из слота ленты (у нового эффекта слот пуст, удалять нечего). */
+    fun deleteEditing() {
+        val ed = editing ?: return
+        if (editorBusy || ed.original == null) return
+        val gen = epoch
+        editorBusy = true
+        synchronized(pending) { pending.remove(DRAFT_KEY) }
+        scope.launch {
+            val h = host()
+            val p = port()
+            try {
+                if (net { TwinkClient(h, p).deleteGenSlot(ed.slot) } && gen == epoch) {
+                    userFx = userFx?.let { info -> info.copy(slots = info.slots.toMutableList().also { it[ed.slot] = null }) }
+                    editing = null
+                    selectEffect(0)
+                    onMessage("Эффект «${ed.original.name}» удалён")
+                } else if (gen == epoch) {
+                    keepDraft()
+                    onMessage("Лента не приняла команду удаления")
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (x: Exception) {
+                if (gen == epoch) {
+                    keepDraft()
+                    onMessage(describe(x))
+                }
+            } finally {
+                if (gen == epoch) editorBusy = false
+            }
+        }
+    }
+
     private fun changeEffect(key: String, packet: ByteArray, edit: (EffectParams) -> EffectParams) {
         val e = effect ?: return
         effect = edit(e)
@@ -637,6 +777,9 @@ class DeviceController(
     }
 
     private companion object {
+        /** Ключ в очереди команд: из нескольких черновиков уходит только последний. */
+        const val DRAFT_KEY = "gen:draft"
+
         /** Пауза между пакетами; прошивка отбрасывает пакеты чаще, чем раз в 50 мс. */
         const val MIN_GAP_MS = 70L
 

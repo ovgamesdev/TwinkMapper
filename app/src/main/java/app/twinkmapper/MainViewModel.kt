@@ -20,6 +20,7 @@ import app.twinkmapper.core.GtProtocol
 import app.twinkmapper.core.Identity
 import app.twinkmapper.core.LedMapper
 import app.twinkmapper.core.MapSummary
+import app.twinkmapper.core.PreviewLayout
 import app.twinkmapper.core.Roi
 import app.twinkmapper.core.ScanFrames
 import app.twinkmapper.core.ScanOutcome
@@ -649,6 +650,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         roi = null
         roiMode = false
         if (f != null) viewModelScope.launch { runProcessing(f, lastRotation, null, replaceImage = false) }
+    }
+
+    /**
+     * Раскладка светодиодов активной ленты для предпросмотра эффектов: те же координаты, что уходят на ленту.
+     * null, если карта ещё не расставлена целиком (или фото нет): тогда показывается условная сетка.
+     */
+    fun previewLayout(): PreviewLayout? {
+        val img = image ?: return null
+        val a = active ?: return null
+        val n = a.ledCount
+        if (n < 2 || !LedMapper.coversStrip(anchors, n, a.skipFirst)) return null
+        val px = anchors.map { Anchor(it.led, it.x * img.width, it.y * img.height) }
+        val dev = LedMapper.toDevice(LedMapper.interpolate(px, n) ?: return null, settings.flipY)
+        val xs = IntArray(n) { dev[it].x }
+        val ys = IntArray(n) { dev[it].y }
+        // mm.w и mm.h прошивки: размах координат (встроенные градиенты делят на высоту)
+        return PreviewLayout(xs, ys, maxOf(1, xs.max() - xs.min()), maxOf(1, ys.max() - ys.min()))
     }
 
     // ---------- лента ----------
