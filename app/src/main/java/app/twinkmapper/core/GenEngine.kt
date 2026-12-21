@@ -202,7 +202,35 @@ object GenEngine {
         val p = e.p
         val idx: Int
         when (e.type) {
-            LINE -> if (z >= 0 && e.flags and 8 != 0) {
+            LINE -> if (e.flags and 112 != 0 && !(e.flags and 112 == 32 && z < 0)) {
+                val v: Int
+                val col: Int
+                when (e.flags and 112) {
+                    16 -> {
+                        val t = (y * (1 + scale / 64) - ph) and 0xFF
+                        v = if (t < 64) 255 - kotlin.math.abs(32 - t) * 7 else 0
+                        col = y
+                    }
+                    32 -> {
+                        val c = sin8((ph + 64) and 0xFF) - 128
+                        val s = sin8(ph and 0xFF) - 128
+                        val d = kotlin.math.abs(((x - 128) * c + (z - 128) * s) / 128 + (y - 128) * p[0] / 256)
+                        val w = 6 + scale / 8
+                        v = if (d < w) 255 - d * 200 / w else 0
+                        col = (y + ph) and 0xFF
+                    }
+                    else -> {
+                        val lane = (if (z >= 0) ang else x) shr 4
+                        val t = (y + ph + hash8(lane * 37 + 5)) and 0xFF
+                        val w = 16 + scale / 4
+                        v = if (t < w) 255 - t * 255 / w else 0
+                        col = (lane * 16) and 0xFF
+                    }
+                }
+                val c = palColor(pal, col)
+                fun ch(shift: Int) = scale8((c shr shift) and 0xFF, v)
+                return BLACK or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+            } else if (z >= 0 && e.flags and 8 != 0) {
                 idx = shape((ph + ang * (1 + scale / 64) + y * p[0] / 128) and 0xFF, sh)
             } else {
                 val c = sin8(p[0] + 64) - 128

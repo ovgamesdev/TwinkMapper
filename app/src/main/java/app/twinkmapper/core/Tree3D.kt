@@ -65,6 +65,13 @@ class Tree3D(val points: List<Point>) {
         return replace(i, Point(byteOf(127.5f + r * sin(th)), byteOf(pa.y + (pb.y - pa.y) * t), byteOf(127.5f + r * cos(th)), false))
     }
 
+    /** Поворачивает модель вокруг ствола так, что вид под углом [yaw] становится передом. */
+    fun turned(yaw: Float) = Tree3D(points.map {
+        val x = it.x - 127.5f
+        val z = it.z - 127.5f
+        Point(byteOf(127.5f + x * cos(yaw) - z * sin(yaw)), it.y, byteOf(127.5f + x * sin(yaw) + z * cos(yaw)), it.doubtful)
+    })
+
     fun encode(): String = points.joinToString("\n") { "${it.x} ${it.y} ${it.z} ${if (it.doubtful) 1 else 0}" }
 
     companion object {

@@ -139,10 +139,19 @@ fun GenEditorScreen(vm: MainViewModel) {
         }
         SwitchRow("Обратное направление", (e.flags and GenEditor.FLAG_REVERSE) != 0) { d.editEffect(GenEditor.withReverse(e, it)) }
         if (e.type == 0) {
-            SwitchRow("Вокруг оси (3D)", (e.flags and GenEditor.FLAG_AROUND) != 0) { d.editEffect(GenEditor.withAround(e, it)) }
-            if ((e.flags and GenEditor.FLAG_AROUND) != 0) {
-                Text("Масштаб задаёт число лучей (1–4), угол — закрутку в спираль. Видно в предпросмотре, если на ленте 3D-карта.")
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                GenEditor.LINE_MODES.forEach { (mode, name) ->
+                    FilterChip(selected = GenEditor.lineMode(e) == mode, onClick = { d.editEffect(GenEditor.withLineMode(e, mode)) }, label = { Text(name) })
+                }
             }
+            val hint = when (GenEditor.lineMode(e)) {
+                8 -> "Масштаб - число лучей, угол - закрутка. Нужна 3D-карта."
+                16 -> "Масштаб - число колец."
+                32 -> "Масштаб - толщина, угол - наклон плоскости. Нужна 3D-карта."
+                64 -> "Масштаб - длина хлопьев."
+                else -> null
+            }
+            hint?.let { Text(it) }
         }
     }
     if (e.type == GenEngine.NOISE) {

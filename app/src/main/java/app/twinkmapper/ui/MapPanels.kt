@@ -88,6 +88,7 @@ fun MapPanel(vm: MainViewModel, camera: Camera3D, onScan: () -> Unit) {
             if (show3d) {
                 Row(Modifier.horizontalScroll(rememberScrollState())) {
                     TextButton(onClick = vm::placeBetween, enabled = led != null) { Text("Между соседями") }
+                    TextButton(onClick = { vm.setFront(camera.yaw); camera.set(0f, camera.pitch) }) { Text("Это перёд") }
                     TextButton(onClick = { camera.set(0f, 0f) }) { Text("Спереди") }
                     TextButton(onClick = { camera.set(1.5708f, 0f) }) { Text("Сбоку") }
                     TextButton(onClick = { camera.set(0f, 1.5708f) }) { Text("Сверху") }

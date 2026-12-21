@@ -525,6 +525,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         writeTree3d(tree3d)
     }
 
+    fun setFront(yaw: Float) {
+        val model = tree3d ?: return
+        record()
+        writeTree3d(model.turned(yaw))
+        message = "Перёд задан. Отправьте 3D на ленту"
+    }
+
     fun placeBetween() {
         val led = selectedLed ?: return
         val next = tree3d?.between(led) ?: run { message = "Нужны верные соседи с обеих сторон"; return }
