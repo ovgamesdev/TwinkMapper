@@ -115,6 +115,15 @@ fun MainScreen(vm: MainViewModel) {
                             onDrag = if (vm.editing) vm::drag3d else null,
                             onDragEnd = vm::drag3dEnd,
                         )
+                        Surface(
+                            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                            shape = MaterialTheme.shapes.large,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                        ) {
+                            TextButton(onClick = { vm.editorFullscreen = !vm.editorFullscreen }) {
+                                Text(if (vm.editorFullscreen) "Свернуть" else "На весь экран")
+                            }
+                        }
                     } else if (vm.image == null) {
                         Column(
                             Modifier.align(Alignment.Center).padding(24.dp),
