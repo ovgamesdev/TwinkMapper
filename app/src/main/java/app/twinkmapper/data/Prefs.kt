@@ -29,6 +29,13 @@ data class Project(val uri: String, val anchors: List<Anchor>, val nextLed: Int,
 class Prefs(context: Context) {
     private val sp = context.getSharedPreferences("twink", Context.MODE_PRIVATE)
 
+    // ---------- что залито на ленту ----------
+
+    /** "3d", "flat" или null (неизвестно): что последним отправлено на ленту с этого телефона. */
+    fun uploaded(id: String): String? = sp.getString("uploaded_$id", null)
+
+    fun setUploaded(id: String, kind: String) = sp.edit().putString("uploaded_$id", kind).apply()
+
     // ---------- общие настройки ----------
 
     fun loadSettings(): Settings {

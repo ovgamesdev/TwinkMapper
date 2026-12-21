@@ -262,6 +262,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         storeStrips(r.strips)
         r.rekeyedFrom?.let { old ->
             prefs.moveProject(old, r.id)
+            prefs.uploaded(old)?.let { prefs.setUploaded(r.id, it) }
             summaries = summaries.mapKeys { if (it.key == old) r.id else it.key }
             if (activeId == old) {
                 activeId = r.id
@@ -798,6 +799,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private var uploadRevision by mutableStateOf(0)
+
+    fun uploadedKind(id: String): String? {
+        uploadRevision // чтение подписывает экран на изменения
+        return prefs.uploaded(id)
+    }
+
+    private fun markUploaded(id: String, kind: String) {
+        prefs.setUploaded(id, kind)
+        uploadRevision++
+    }
+
     fun sendTree3d(model: Tree3D) {
         val strip = active ?: return
         if (processing) return
@@ -805,6 +818,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             processing = true
             message = try {
                 withContext(Dispatchers.IO) { TwinkClient(strip.host, strip.port).upload3d(model) }
+                markUploaded(strip.id, "3d")
+                if (activeId == strip.id) persist() // плоская карта на ленте больше не актуальна
                 "3D-карта записана на ленту"
             } catch (e: Exception) {
                 e.message ?: "Не удалось отправить"
@@ -996,6 +1011,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 mapSent = true
                 persist(changed = false)
+                markUploaded(a.id, "flat")
                 message = "Готово: координаты $n светодиодов записаны в ленту «${a.name}»"
             } catch (e: CancellationException) {
                 message = if (client.usedFastPath) {

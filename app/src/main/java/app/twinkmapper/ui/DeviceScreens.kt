@@ -133,6 +133,7 @@ fun ConfigScreen(vm: MainViewModel) {
                 selected = st.id == vm.activeId,
                 connected = d.config != null,
                 summary = vm.summaries[st.id],
+                uploaded = vm.uploadedKind(st.id),
                 enabled = !vm.busy,
                 onSelect = { vm.selectStrip(st.id) },
                 onRename = { renaming = st },

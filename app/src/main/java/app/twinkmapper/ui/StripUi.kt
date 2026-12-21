@@ -69,6 +69,7 @@ fun StripCard(
     selected: Boolean,
     connected: Boolean,
     summary: MapSummary?,
+    uploaded: String?,
     enabled: Boolean,
     onSelect: () -> Unit,
     onRename: () -> Unit,
@@ -91,6 +92,14 @@ fun StripCard(
                 style = MaterialTheme.typography.bodyMedium,
             )
             firstLedLine(strip)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            val kind = uploaded ?: if (summary?.sent == true) "flat" else null
+            if (kind != null) {
+                Text(
+                    if (kind == "3d") "На ленте: 3D-ёлка" else "На ленте: плоская карта (фото)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
             Text(mapLine(summary), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row {
                 TextButton(onClick = onRename) { Text("Переименовать") }
