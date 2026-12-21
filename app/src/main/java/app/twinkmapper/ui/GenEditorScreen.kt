@@ -138,6 +138,12 @@ fun GenEditorScreen(vm: MainViewModel) {
             }
         }
         SwitchRow("Обратное направление", (e.flags and GenEditor.FLAG_REVERSE) != 0) { d.editEffect(GenEditor.withReverse(e, it)) }
+        if (e.type == 0) {
+            SwitchRow("Вокруг оси (3D)", (e.flags and GenEditor.FLAG_AROUND) != 0) { d.editEffect(GenEditor.withAround(e, it)) }
+            if ((e.flags and GenEditor.FLAG_AROUND) != 0) {
+                Text("Масштаб задаёт число лучей (1–4), угол — закрутку в спираль. Смотрите на ленте: предпросмотр плоский.")
+            }
+        }
     }
     if (e.type == GenEngine.NOISE) {
         SwitchRow("Две октавы (детальнее, медленнее)", e.p[0] != 0) { d.editEffect(GenEditor.withParam(e, 0, if (it) 1 else 0)) }

@@ -46,6 +46,12 @@ object GenEditor {
     fun withType(e: GenEffect, type: Int): GenEffect =
         if (type == e.type) e else e.copy(type = type, p = defaultParams(type), flags = 0)
 
+    /** Бит «вокруг оси» для линии: действует только на ленте с 3D-картой. */
+    const val FLAG_AROUND = 8
+
+    fun withAround(e: GenEffect, on: Boolean): GenEffect =
+        e.copy(flags = if (on) e.flags or FLAG_AROUND else e.flags and FLAG_AROUND.inv())
+
     fun withShape(e: GenEffect, shape: Int): GenEffect = e.copy(flags = (e.flags and 3.inv()) or shape.coerceIn(0, 2))
 
     fun withReverse(e: GenEffect, on: Boolean): GenEffect =
