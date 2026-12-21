@@ -105,7 +105,15 @@ object ScanDecoder {
         val dev = IntArray(256)
         for (v in hist.indices) dev[min(255, abs(v - 255 - median))] += hist[v]
         val mad = histPercentile(dev, 0.5)
-        val thr = max(p.minGain, ceil(median + p.noiseSigmas * 1.4826f * mad).toInt())
+        var thr = max(p.minGain, ceil(median + p.noiseSigmas * 1.4826f * mad).toInt())
+        // Вспышка всей ленты подсвечивает стены и игрушки. Если посветлело больше 10% кадра, не сдаёмся,
+        // а поднимаем порог: сами светодиоды заметно ярче своих отсветов.
+        var bright = 0
+        for (v in thr + 255 until hist.size) bright += hist[v]
+        while (bright > size / 10 && thr < 160) {
+            bright -= hist[thr + 255]
+            thr++
+        }
 
         // 2. кандидаты: пиксели, заметно ставшие ярче
         var cand = IntArray(1024)

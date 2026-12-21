@@ -667,7 +667,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             treeLedCount = n
             val o = withContext(Dispatchers.Default) { ScanPipeline.process(frames, n, rotationDeg, null) }
             if (o.anchors.size < 8) {
-                message = "Найдено только ${o.anchors.size}: ракурс не добавлен. Приглушите свет и проверьте, что ёлка в кадре"
+                // цифры для разбора неудачи: сколько кадра осветила вспышка и насколько светло без ленты
+                val lit = frames.on.indices.count { (frames.on[it].toInt() and 0xFF) - (frames.off[it].toInt() and 0xFF) >= 18 }
+                val dark = frames.off.sumOf { it.toInt() and 0xFF } / frames.off.size
+                message = "Найдено только ${o.anchors.size}: ракурс не добавлен. " +
+                    "Вспышка осветила ${lit * 100 / frames.on.size}% кадра, фон $dark из 255"
                 return
             }
             treeViews = treeViews + TreeView(o.width, o.height, o.anchors)
