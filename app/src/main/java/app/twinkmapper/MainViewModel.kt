@@ -33,6 +33,7 @@ import app.twinkmapper.core.TreeMerge
 import app.twinkmapper.core.TreeProjection
 import app.twinkmapper.core.TreeResult
 import app.twinkmapper.core.TreeView
+import app.twinkmapper.core.TreeViews
 import app.twinkmapper.core.StripBook
 import app.twinkmapper.core.TwinkClient
 import app.twinkmapper.data.Prefs
@@ -874,8 +875,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Номер ракурса, который переснимается; null - добавляется новый. */
+    var retake: Int? = null
+
+    private fun viewsFile() = File(
+        getApplication<Application>().filesDir,
+        "tree_views_" + (activeId ?: "strip").filter { it.isLetterOrDigit() } + ".txt",
+    )
+
+    private fun saveViews() {
+        runCatching {
+            if (treeViews.isEmpty()) viewsFile().delete() else viewsFile().writeText(TreeViews.encode(treeLedCount, treeViews))
+        }
+    }
+
+    fun deleteAllViews() {
+        clearTree()
+        saveViews()
+    }
+
     fun openTree() {
         if (treeLedCount != ledCount) clearTree()
+        if (treeViews.isEmpty()) {
+            runCatching { TreeViews.decode(viewsFile().readText()) }.getOrNull()
+                ?.takeIf { it.first == ledCount }
+                ?.let { treeViews = it.second; treeLedCount = it.first }
+        }
         tree3d = runCatching { Tree3D.decode(tree3dFile().readText()) }.getOrNull()
             ?.takeIf { it.points.size == ledCount }
         treeOpen = true
@@ -890,6 +915,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun removeTreeView(index: Int) {
         treeViews = treeViews.filterIndexed { i, _ -> i != index }
         treeResult = null
+        saveViews()
     }
 
     private suspend fun addTreeView(frames: ScanFrames, rotationDeg: Int) {
@@ -907,8 +933,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     "Вспышка осветила ${lit * 100 / frames.on.size}% кадра, фон $dark из 255"
                 return
             }
-            treeViews = treeViews + TreeView(o.width, o.height, o.anchors)
+            val view = TreeView(o.width, o.height, o.anchors)
+            val at = retake?.takeIf { it in treeViews.indices }
+            // пересъёмка встаёт на место старого ракурса: порядок обхода важен для сшивки
+            treeViews = if (at == null) treeViews + view else treeViews.mapIndexed { i, old -> if (i == at) view else old }
+            retake = null
             treeResult = null
+            saveViews()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

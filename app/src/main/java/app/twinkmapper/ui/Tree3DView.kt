@@ -173,7 +173,10 @@ fun Tree3DView(
             val near = ((screen[i].depth + 128f) / 256f).coerceIn(0f, 1f)
             val color = if (tree.points[i].doubtful) Color.White else Color.hsv(i * 300f / screen.size, 1f, 1f)
             if (i > 0) drawLine(color.copy(alpha = 0.1f + 0.3f * near), at[i - 1], at[i], 1.dp.toPx())
-            drawCircle(color.copy(alpha = 0.25f + 0.75f * near), (1.5f + 1.5f * near).dp.toPx(), at[i])
+            // достроенные - пустые кружки, измеренные - сплошные
+            val dot = color.copy(alpha = 0.25f + 0.75f * near)
+            val size = (1.5f + 1.5f * near).dp.toPx()
+            if (tree.points[i].filled) drawCircle(dot, size, at[i], style = Stroke(1.dp.toPx())) else drawCircle(dot, size, at[i])
         }
         selected?.let { s ->
             for (i in s - 1..s + 1) if (i in at.indices) {

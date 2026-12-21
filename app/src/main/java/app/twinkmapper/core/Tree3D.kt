@@ -13,7 +13,7 @@ import kotlin.math.sin
  * x - вправо, y - вверх, z - к зрителю (спереди больше). Ось ствола: x = z = 128.
  */
 class Tree3D(val points: List<Point>) {
-    data class Point(val x: Int, val y: Int, val z: Int, val doubtful: Boolean)
+    data class Point(val x: Int, val y: Int, val z: Int, val doubtful: Boolean, val filled: Boolean = false)
 
     /** Точка на экране: смещение от центра ёлки (вправо, вниз) и глубина (больше - ближе). */
     class Screen(val x: Float, val y: Float, val depth: Float)
@@ -69,17 +69,17 @@ class Tree3D(val points: List<Point>) {
     fun turned(yaw: Float) = Tree3D(points.map {
         val x = it.x - 127.5f
         val z = it.z - 127.5f
-        Point(byteOf(127.5f + x * cos(yaw) - z * sin(yaw)), it.y, byteOf(127.5f + x * sin(yaw) + z * cos(yaw)), it.doubtful)
+        Point(byteOf(127.5f + x * cos(yaw) - z * sin(yaw)), it.y, byteOf(127.5f + x * sin(yaw) + z * cos(yaw)), it.doubtful, it.filled)
     })
 
-    fun encode(): String = points.joinToString("\n") { "${it.x} ${it.y} ${it.z} ${if (it.doubtful) 1 else 0}" }
+    fun encode(): String = points.joinToString("\n") { "${it.x} ${it.y} ${it.z} ${if (it.doubtful) 1 else if (it.filled) 2 else 0}" }
 
     companion object {
         fun decode(text: String): Tree3D? {
             val points = text.lines().filter { it.isNotBlank() }.map { line ->
                 val v = line.trim().split(' ').map { it.toIntOrNull() ?: return null }
                 if (v.size != 4 || v.take(3).any { it !in 0..255 }) return null
-                Point(v[0], v[1], v[2], v[3] == 1)
+                Point(v[0], v[1], v[2], v[3] == 1, v[3] == 2)
             }
             return if (points.isEmpty()) null else Tree3D(points)
         }
@@ -97,6 +97,7 @@ class Tree3D(val points: List<Point>) {
                     byte((res.h[it] - hMin) * k),
                     byte(127.5 + res.r[it] * cos(res.theta[it] - turn) * k),
                     res.kinds[it] == Anchor.DOUBTFUL,
+                    res.kinds[it] == Anchor.MANUAL, // ни в одном ракурсе не виден: достроен
                 )
             })
         }

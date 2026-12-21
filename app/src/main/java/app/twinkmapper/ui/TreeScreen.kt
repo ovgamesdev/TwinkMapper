@@ -72,14 +72,24 @@ fun TreeScreen(vm: MainViewModel) {
             vm.treeViews.forEachIndexed { i, view ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Ракурс ${i + 1}: найдено ${view.anchors.size} из ${vm.ledCount}", Modifier.weight(1f))
+                    TextButton(onClick = { vm.retake = i; vm.startScanFlow() }, enabled = !busy) { Text("Переснять") }
                     TextButton(onClick = { vm.removeTreeView(i) }, enabled = !busy) { Text("Удалить") }
                 }
             }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            OutlinedButton(onClick = vm::startScanFlow, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = { vm.retake = null; vm.startScanFlow() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                 Text("Снять ракурс ${vm.treeViews.size + 1}")
             }
+            var confirmDelete by remember { mutableStateOf(false) }
+            if (confirmDelete) {
+                ConfirmDialog(
+                    text = "Удалить все ракурсы? Сохранённая 3D-модель останется.",
+                    onYes = { confirmDelete = false; vm.deleteAllViews() },
+                    onDismiss = { confirmDelete = false },
+                )
+            }
             if (vm.treeViews.isNotEmpty()) {
+                TextButton(onClick = { confirmDelete = true }, enabled = !busy) { Text("Удалить все ракурсы") }
                 OutlinedButton(
                     onClick = {
                         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, vm.treeDump())
@@ -147,6 +157,7 @@ fun TreeScreen(vm: MainViewModel) {
                     Tree3D.from(result, vm.treeTurn.toDouble(), vm.treeMirror)
                 }
                 Tree3DView(model)
+                Text("Пустые кружки - достроенные (${model.points.count { it.filled }}), белые - сомнительные.")
                 OutlinedButton(onClick = { if (vm.tree3d == null) vm.saveTree3d() else confirmReplace = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                     Text("Сохранить 3D-модель")
                 }
