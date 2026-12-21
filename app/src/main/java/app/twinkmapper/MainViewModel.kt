@@ -26,6 +26,7 @@ import app.twinkmapper.core.ScanFrames
 import app.twinkmapper.core.ScanOutcome
 import app.twinkmapper.core.ScanPipeline
 import app.twinkmapper.core.Strip
+import app.twinkmapper.core.History
 import app.twinkmapper.core.Tree3D
 import app.twinkmapper.core.TreeMerge
 import app.twinkmapper.core.TreeProjection
@@ -84,6 +85,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     /** Опорные точки; x, y — доли ширины и высоты фото (0..1). Отсортированы по номеру светодиода. */
+    /** Сохранённая 3D-модель текущей ленты. */
+    var tree3d by mutableStateOf<Tree3D?>(null)
+
+    var editing by mutableStateOf(false)
+        private set
+    var photoView by mutableStateOf(false)
+    var askDrop3d by mutableStateOf(false)
+    var canUndo by mutableStateOf(false)
+        private set
+    var canRedo by mutableStateOf(false)
+        private set
+
+    private data class MapState(val anchors: List<Anchor>, val tree: Tree3D?)
+
+    private val history = History<MapState>()
+    private var entry: MapState? = null
+    private var dragging = false
+    private var dragBase: Tree3D? = null
+    var viewYaw = 0f
+    var viewPitch = 0f
+
     var anchors by mutableStateOf<List<Anchor>>(emptyList())
         private set
     var selectedLed by mutableStateOf<Int?>(null)
@@ -328,6 +350,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         projectReady = false
         treeOpen = false
         clearTree()
+        editing = false
+        photoView = false
+        askDrop3d = false
+        history.clear()
+        refreshHistory()
+        tree3d = runCatching { Tree3D.decode(tree3dFile().readText()) }.getOrNull()
 
         val p = id?.let { prefs.loadProject(it) }
         if (p == null) {
@@ -397,6 +425,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 selectedLed = null
                 nextLed = firstLed()
                 lastFrames = null
+                history.clear()
+                refreshHistory()
+                editing = false
+                photoView = true
+                askDrop3d = tree3d != null
                 imageIsScan = false
                 roi = null
                 roiMode = false
@@ -429,6 +462,80 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- точки ----------
 
+    private fun state() = MapState(anchors, tree3d)
+
+    private fun refreshHistory() {
+        canUndo = history.canUndo
+        canRedo = history.canRedo
+    }
+
+    private fun record() {
+        history.record(state())
+        refreshHistory()
+    }
+
+    private fun writeTree3d(model: Tree3D?) {
+        tree3d = model
+        runCatching { if (model == null) tree3dFile().delete() else tree3dFile().writeText(model.encode()) }
+    }
+
+    private fun apply(s: MapState) {
+        if (s.tree !== tree3d) writeTree3d(s.tree)
+        if (s.anchors !== anchors) {
+            anchors = s.anchors
+            nextLed = firstMissing()
+            persist()
+        }
+        selectedLed = null
+        refreshHistory()
+    }
+
+    fun startEdit() {
+        history.clear()
+        refreshHistory()
+        entry = state()
+        photoView = tree3d == null || photoView
+        editing = true
+    }
+
+    fun finishEdit() {
+        editing = false
+        roiMode = false
+    }
+
+    fun revertEdit() {
+        entry?.let { apply(it) }
+        history.clear()
+        refreshHistory()
+        finishEdit()
+    }
+
+    fun undo() { history.undo(state())?.let { apply(it) } }
+    fun redo() { history.redo(state())?.let { apply(it) } }
+
+    fun drag3d(du: Float, dv: Float) {
+        val led = selectedLed ?: return
+        val base = dragBase ?: tree3d?.also { record(); dragBase = it } ?: return
+        tree3d = base.move(led, du, dv, viewYaw, viewPitch)
+    }
+
+    fun drag3dEnd() {
+        dragBase = null
+        writeTree3d(tree3d)
+    }
+
+    fun placeBetween() {
+        val led = selectedLed ?: return
+        val next = tree3d?.between(led) ?: run { message = "Нужны верные соседи с обеих сторон"; return }
+        record()
+        writeTree3d(next)
+    }
+
+    fun dropTree3d() {
+        askDrop3d = false
+        writeTree3d(null)
+    }
+
     fun select(led: Int?) {
         selectedLed = led
     }
@@ -441,6 +548,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             selectedLed = null
             return
         }
+        record()
         anchors = (anchors.filter { it.led != led } + Anchor(led, nx, ny)).sortedBy { it.led }
         selectedLed = led
         nextLed = if (led >= n - 1) n else min(led + settings.step, n - 1)
@@ -448,14 +556,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun moveAnchor(led: Int, nx: Float, ny: Float) {
+        if (!dragging) {
+            record()
+            dragging = true
+        }
         anchors = anchors.map { if (it.led == led) Anchor(led, nx.coerceIn(0f, 1f), ny.coerceIn(0f, 1f), Anchor.MANUAL) else it }
     }
 
     /** Вызывается, когда палец отпущен после перетаскивания. */
-    fun moveFinished() = persist()
+    fun moveFinished() {
+        dragging = false
+        persist()
+    }
 
     fun deleteSelected() {
         val led = selectedLed ?: return
+        record()
         anchors = anchors.filter { it.led != led }
         selectedLed = null
         nextLed = led // освободившийся номер можно сразу поставить заново
@@ -463,6 +579,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearAll() {
+        record()
         anchors = emptyList()
         selectedLed = null
         nextLed = firstLed()
@@ -473,6 +590,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun removeDoubtful() {
         val bad = anchors.count { it.kind == Anchor.DOUBTFUL }
         if (bad == 0) return
+        record()
         anchors = anchors.filter { it.kind != Anchor.DOUBTFUL }
         if (selectedLed != null && anchors.none { it.led == selectedLed }) selectedLed = null
         nextLed = firstMissing()
@@ -489,6 +607,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun shiftNumbers(delta: Int) {
         if (delta == 0 || anchors.isEmpty() || sending) return
+        record()
         val lost = LedMapper.shiftLost(anchors, delta, ledCount)
         val sel = selectedLed
         anchors = LedMapper.shiftNumbers(anchors, delta, ledCount)
@@ -632,6 +751,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             imageIsScan = true
         }
         anchors = o.anchors.sortedBy { it.led }
+        history.clear()
+        refreshHistory()
+        photoView = true
+        askDrop3d = tree3d != null
         selectedLed = null
         nextLed = firstMissing()
         persist()
@@ -644,9 +767,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------- ёлка: несколько ракурсов ----------
-
-    /** Сохранённая 3D-модель текущей ленты. */
-    var tree3d by mutableStateOf<Tree3D?>(null)
 
     private fun tree3dFile() = File(
         getApplication<Application>().filesDir,

@@ -77,6 +77,15 @@ fun MainScreen(vm: MainViewModel) {
     } else if (vm.active == null) {
         NoStripScreen(vm)
     } else {
+        val camera = remember { Camera3D() }
+        BackHandler(vm.editing) { vm.finishEdit() }
+        if (vm.askDrop3d) {
+            ConfirmDialog(
+                text = "Плоская карта заменена. Удалить старую 3D-модель?",
+                onYes = vm::dropTree3d,
+                onDismiss = { vm.askDrop3d = false },
+            )
+        }
         Scaffold(
             topBar = {
                 if (!vm.editorFullscreen) {
@@ -95,7 +104,18 @@ fun MainScreen(vm: MainViewModel) {
             Column(Modifier.padding(padding).fillMaxSize()) {
                 if (!vm.editorFullscreen) StripBar(vm, Modifier.padding(horizontal = 12.dp))
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    if (vm.image == null) {
+                    val tree = vm.tree3d
+                    if (tree != null && !vm.photoView) {
+                        Tree3DView(
+                            tree,
+                            Modifier.fillMaxSize(),
+                            camera = camera,
+                            selected = vm.selectedLed,
+                            onSelect = vm::select,
+                            onDrag = if (vm.editing) vm::drag3d else null,
+                            onDragEnd = vm::drag3dEnd,
+                        )
+                    } else if (vm.image == null) {
                         Column(
                             Modifier.align(Alignment.Center).padding(24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -113,8 +133,8 @@ fun MainScreen(vm: MainViewModel) {
                             path = path,
                             selectedLed = vm.selectedLed,
                             onSelect = vm::select,
-                            onTapEmpty = vm::tapEmpty,
-                            onMove = vm::moveAnchor,
+                            onTapEmpty = { x, y -> if (vm.editing) vm.tapEmpty(x, y) },
+                            onMove = { led, x, y -> if (vm.editing) vm.moveAnchor(led, x, y) },
                             onMoveEnd = vm::moveFinished,
                             roiMode = vm.roiMode,
                             roi = vm.roi,
@@ -132,7 +152,7 @@ fun MainScreen(vm: MainViewModel) {
                         }
                     }
                 }
-                BottomPanel(vm, onScan = startScan)
+                MapPanel(vm, camera, onScan = startScan)
             }
         }
     }
@@ -184,7 +204,7 @@ private val STEPS = listOf(1, 2, 5, 10)
  * Остальное (скан, рамка поиска, очистка, подробности) раскрывается кнопкой «Ещё», чтобы фото занимало больше места.
  */
 @Composable
-private fun BottomPanel(vm: MainViewModel, onScan: () -> Unit) {
+internal fun BottomPanel(vm: MainViewModel, onScan: () -> Unit) {
     val s = vm.settings
     val strip = vm.active ?: return
     val n = strip.ledCount

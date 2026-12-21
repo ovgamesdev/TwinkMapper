@@ -1,6 +1,9 @@
 package app.twinkmapper.core
 
+import kotlin.math.PI
+import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -16,8 +19,7 @@ class Tree3D(val points: List<Point>) {
     class Screen(val x: Float, val y: Float, val depth: Float)
 
     /** Поворот вокруг ствола на [yaw], затем наклон к зрителю на [pitch] (радианы). Проекция без перспективы. */
-    fun project(yaw: Float, pitch: Float): List<Screen> {
-        val midY = (points.maxOf { it.y } + points.minOf { it.y }) / 2f
+    fun project(yaw: Float, pitch: Float, midY: Float = middle()): List<Screen> {
         return points.map {
             val x = it.x - 128f
             val y = it.y - midY
@@ -26,6 +28,41 @@ class Tree3D(val points: List<Point>) {
             val rz = x * sin(yaw) + z * cos(yaw)
             Screen(rx, -(y * cos(pitch) - rz * sin(pitch)), y * sin(pitch) + rz * cos(pitch))
         }
+    }
+
+    fun middle(): Float = (points.maxOf { it.y } + points.minOf { it.y }) / 2f
+
+    private fun replace(i: Int, p: Point) = Tree3D(points.mapIndexed { k, old -> if (k == i) p else old })
+
+    private fun byteOf(v: Float) = v.roundToInt().coerceIn(0, 255)
+
+    /** Сдвигает точку [i] в плоскости экрана: [du] вправо, [dv] вниз, в единицах модели. */
+    fun move(i: Int, du: Float, dv: Float, yaw: Float, pitch: Float): Tree3D {
+        val p = points[i]
+        val rz = dv * sin(pitch)
+        return replace(i, Point(
+            byteOf(p.x + du * cos(yaw) + rz * sin(yaw)),
+            byteOf(p.y - dv * cos(pitch)),
+            byteOf(p.z - du * sin(yaw) + rz * cos(yaw)),
+            false,
+        ))
+    }
+
+    /** Ставит точку [i] по спирали между ближайшими несомнительными соседями; null - соседа с одной стороны нет. */
+    fun between(i: Int): Tree3D? {
+        val a = (i - 1 downTo 0).firstOrNull { !points[it].doubtful } ?: return null
+        val b = (i + 1 until points.size).firstOrNull { !points[it].doubtful } ?: return null
+        val t = (i - a).toFloat() / (b - a)
+        fun angle(p: Point) = atan2(p.x - 127.5f, p.z - 127.5f)
+        fun radius(p: Point) = hypot(p.x - 127.5f, p.z - 127.5f)
+        val pa = points[a]
+        val pb = points[b]
+        var turn = angle(pb) - angle(pa)
+        if (turn > PI) turn -= (2 * PI).toFloat()
+        if (turn < -PI) turn += (2 * PI).toFloat()
+        val th = angle(pa) + turn * t
+        val r = radius(pa) + (radius(pb) - radius(pa)) * t
+        return replace(i, Point(byteOf(127.5f + r * sin(th)), byteOf(pa.y + (pb.y - pa.y) * t), byteOf(127.5f + r * cos(th)), false))
     }
 
     fun encode(): String = points.joinToString("\n") { "${it.x} ${it.y} ${it.z} ${if (it.doubtful) 1 else 0}" }
