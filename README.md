@@ -28,6 +28,14 @@ Android-приложение (Kotlin, Jetpack Compose) для гирлянды *
 
 Требования к телефону: Android 9 или новее (`minSdk 28`, `targetSdk 34`), Wi-Fi в той же сети, что и лента. Камера нужна только для скана. Разрешения: интернет (UDP к ленте), состояние сети, камера.
 
+## Релизная сборка
+Подпись берётся из свойств `TWINK_KEYSTORE` и `TWINK_PASSWORD` в `%USERPROFILE%\.gradle\gradle.properties` (alias `twinkmapper`). Без них release собирается без подписи.
+
+1. Увеличьте `versionCode` и `versionName` в `app/build.gradle.kts`.
+2. `.\gradlew.bat test assembleRelease`
+3. APK: `app\build\outputs\apk\release\app-release.apk`.
+4. Сохраните `app\build\outputs\mapping\release\mapping.txt`: без него стектрейсы этой сборки не расшифровать.
+
 ## Быстрый старт
 1. Прошейте ленту прошивкой этого форка (отдельный проект). Новая лента без сохранённой сети сама поднимает точку `GyverTwink`: см. «Настройка Wi-Fi ленты».
 2. Вкладка «Лента» → «Найти ленты». Не нашлась: «Добавить по IP».

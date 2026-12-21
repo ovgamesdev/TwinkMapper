@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.twinkmapper.MainViewModel
 
@@ -32,9 +33,11 @@ private val HELP = listOf(
 
 @Composable
 fun HelpDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Инструкция") },
+        title = { Text("Инструкция · версия $version") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 HELP.forEach { (title, body) ->

@@ -6,6 +6,7 @@ plugins {
 
 // ключ и пароль лежат вне проекта, в %USERPROFILE%\.gradle\gradle.properties
 val keystorePath = providers.gradleProperty("TWINK_KEYSTORE").orNull
+if (keystorePath == null) logger.warn("TWINK_KEYSTORE не задан: release соберётся без подписи")
 
 android {
     namespace = "app.twinkmapper"
@@ -37,7 +38,10 @@ android {
             if (own != null) signingConfig = own
         }
         release {
-            isMinifyEnabled = false
+            // R8 убирает неиспользуемый код и ресурсы
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (own != null) signingConfig = own
         }
     }
