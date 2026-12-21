@@ -62,6 +62,7 @@ fun RootScreen(vm: MainViewModel) {
     // инструкция открывается сама при первом запуске
     if (vm.helpOpen || !vm.settings.helpSeen) HelpDialog(vm::closeHelp)
     if (vm.scanSetupOpen) ScanSetupDialog(vm)
+    UpdateDialogs()
 
     Scaffold(
         bottomBar = {

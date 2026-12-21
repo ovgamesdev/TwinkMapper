@@ -75,4 +75,5 @@ dependencies {
     implementation("androidx.camera:camera-view:1.3.4")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303") // в unit-тестах org.json из android.jar - заглушка
 }

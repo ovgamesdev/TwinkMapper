@@ -62,6 +62,13 @@ class TwinkClient(private val host: String, private val port: Int = GtProtocol.D
     fun queryIdentity(attempts: Int = 2, timeoutMs: Int = 1000): Identity? =
         request(GtProtocol.discover(), attempts, timeoutMs, GtProtocol::parseIdentity)
 
+    /** Версия прошивки (команда 9); null - не ответила: прошивка старая или лента недоступна. */
+    fun queryFirmwareVersion(attempts: Int = 3, timeoutMs: Int = 700): Version? =
+        request(byteArrayOf('G'.code.toByte(), 'T'.code.toByte(), 9, 0), attempts, timeoutMs) { data, size ->
+            if (size < 7 || data[2].toInt() != 9 || data[3].toInt() != 0) null
+            else Version(data[4].toInt() and 0xFF, data[5].toInt() and 0xFF, data[6].toInt() and 0xFF)
+        }
+
     /** Все настройки ленты. */
     fun queryConfig(attempts: Int = 3, timeoutMs: Int = 700): DeviceConfig =
         request(GtProtocol.requestSettings(), attempts, timeoutMs, GtProtocol::parseConfig)

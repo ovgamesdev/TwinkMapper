@@ -238,6 +238,9 @@ fun ConfigScreen(vm: MainViewModel) {
             val sc = d.schedule ?: d.cachedSchedule
             if (sc != null) scheduleItems(d, sc, live = d.schedule != null, enabled = on)
         }
+
+        item(key = "divider:updates") { HorizontalDivider() }
+        item(key = "updates") { UpdateSection(vm) }
     }
     renaming?.let { st ->
         RenameStripDialog(st, onSave = { vm.renameStrip(st.id, it); renaming = null }, onDismiss = { renaming = null })
