@@ -58,7 +58,7 @@ fun MainScreen(vm: MainViewModel) {
     var showSettings by remember { mutableStateOf(false) }
     var confirmOpen by remember { mutableStateOf(false) }
     var confirmScan by remember { mutableStateOf(false) }
-    val startScan: () -> Unit = { if (vm.anchors.isEmpty()) vm.startScanFlow() else confirmScan = true }
+    val startScan: () -> Unit = { if (vm.anchors.isEmpty() && vm.tree3d == null) vm.startScanFlow() else confirmScan = true }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.openImage(uri)
@@ -79,13 +79,6 @@ fun MainScreen(vm: MainViewModel) {
     } else {
         val camera = remember { Camera3D() }
         BackHandler(vm.editing) { vm.finishEdit() }
-        if (vm.askDrop3d) {
-            ConfirmDialog(
-                text = "Плоская карта заменена. Удалить старую 3D-модель?",
-                onYes = vm::dropTree3d,
-                onDismiss = { vm.askDrop3d = false },
-            )
-        }
         Scaffold(
             topBar = {
                 if (!vm.editorFullscreen) {
@@ -94,7 +87,7 @@ fun MainScreen(vm: MainViewModel) {
                         actions = {
                             TextButton(onClick = startScan, enabled = !vm.scanChecking && !vm.processing && !vm.sending) { Text("Скан") }
                             TextButton(onClick = vm::openTree, enabled = !vm.scanChecking && !vm.processing && !vm.sending) { Text("Ёлка") }
-                            TextButton(onClick = { if (vm.anchors.isEmpty()) openPicker() else confirmOpen = true }) { Text("Фото") }
+                            TextButton(onClick = { if (vm.anchors.isEmpty() && vm.tree3d == null) openPicker() else confirmOpen = true }) { Text("Фото") }
                             IconButton(onClick = { showSettings = true }) { Icon(Icons.Default.Settings, contentDescription = "Настройки") }
                         },
                     )
@@ -168,14 +161,16 @@ fun MainScreen(vm: MainViewModel) {
 
     if (confirmOpen) {
         ConfirmDialog(
-            text = "Новое фото сбросит расставленные точки ленты «${vm.active?.name}». Продолжить?",
+            text = "Новое фото сбросит расставленные точки ленты «${vm.active?.name}»." +
+                (if (vm.tree3d != null) " Сохранённая 3D-модель с ручными правками будет удалена." else "") + " Продолжить?",
             onYes = { confirmOpen = false; openPicker() },
             onDismiss = { confirmOpen = false },
         )
     }
     if (confirmScan) {
         ConfirmDialog(
-            text = "Новый скан заменит расставленные точки и фото ленты «${vm.active?.name}». Продолжить?",
+            text = "Новый скан заменит расставленные точки и фото ленты «${vm.active?.name}»." +
+                (if (vm.tree3d != null) " Сохранённая 3D-модель с ручными правками будет удалена." else "") + " Продолжить?",
             onYes = { confirmScan = false; vm.startScanFlow() },
             onDismiss = { confirmScan = false },
         )
@@ -222,6 +217,14 @@ internal fun BottomPanel(vm: MainViewModel, onScan: () -> Unit) {
     val placed = vm.anchors.count { it.led in 0 until n }
     var confirmClear by remember { mutableStateOf(false) }
     var showShift by remember { mutableStateOf(false) }
+    var confirmFlat by remember { mutableStateOf(false) }
+    if (confirmFlat) {
+        ConfirmDialog(
+            text = FLAT_SEND_WARNING,
+            onYes = { confirmFlat = false; vm.send() },
+            onDismiss = { confirmFlat = false },
+        )
+    }
     var expanded by rememberSaveable { mutableStateOf(false) }
     val busy = vm.sending || vm.processing || vm.scanChecking
     val detected = vm.anchors.count { it.kind == Anchor.DETECTED }
@@ -354,7 +357,7 @@ internal fun BottomPanel(vm: MainViewModel, onScan: () -> Unit) {
                         OutlinedButton(onClick = vm::deleteSelected) { Text("Удалить №$sel") }
                     }
                     Button(
-                        onClick = vm::send,
+                        onClick = { if (vm.tree3d == null) vm.send() else confirmFlat = true },
                         enabled = complete && vm.image != null,
                         modifier = Modifier.weight(1f),
                     ) {

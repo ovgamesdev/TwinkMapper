@@ -8,6 +8,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import kotlinx.coroutines.delay
 import androidx.compose.material3.OutlinedButton
@@ -19,6 +23,8 @@ import androidx.compose.ui.unit.dp
 import app.twinkmapper.MainViewModel
 import app.twinkmapper.core.LedMapper
 
+internal const val FLAT_SEND_WARNING = "Плоская карта заменит 3D на ленте: объёмные эффекты выключатся. Отправить?"
+
 /** Нижняя панель карты: просмотр или кнопки редактирования. */
 @Composable
 fun MapPanel(vm: MainViewModel, camera: Camera3D, onScan: () -> Unit) {
@@ -28,6 +34,14 @@ fun MapPanel(vm: MainViewModel, camera: Camera3D, onScan: () -> Unit) {
     val tree = vm.tree3d
     val show3d = tree != null && !vm.photoView
     val busy = vm.sending || vm.processing || vm.scanChecking
+    var confirmFlat by remember { mutableStateOf(false) }
+    if (confirmFlat) {
+        ConfirmDialog(
+            text = FLAT_SEND_WARNING,
+            onYes = { confirmFlat = false; vm.send() },
+            onDismiss = { confirmFlat = false },
+        )
+    }
     Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
         val led = vm.selectedLed
         LaunchedEffect(vm.highlightOn, led, strip.id) {
@@ -69,7 +83,9 @@ fun MapPanel(vm: MainViewModel, camera: Camera3D, onScan: () -> Unit) {
                 OutlinedButton(onClick = vm::startEdit, enabled = !busy && (tree != null || vm.image != null)) { Text("Редактировать") }
                 val ready = show3d || vm.image != null && LedMapper.coversStrip(vm.anchors, strip.ledCount, strip.skipFirst)
                 Button(
-                    onClick = { if (show3d && tree != null) vm.sendTree3d(tree) else vm.send() },
+                    onClick = {
+                        if (tree == null) vm.send() else if (show3d) vm.sendTree3d(tree) else confirmFlat = true
+                    },
                     enabled = ready && !busy,
                     modifier = Modifier.weight(1f),
                 ) { Text(if (show3d) "Отправить 3D" else "Отправить на ленту") }

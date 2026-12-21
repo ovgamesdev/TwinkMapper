@@ -91,7 +91,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var editing by mutableStateOf(false)
         private set
     var photoView by mutableStateOf(false)
-    var askDrop3d by mutableStateOf(false)
     var canUndo by mutableStateOf(false)
         private set
     var canRedo by mutableStateOf(false)
@@ -352,7 +351,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         clearTree()
         editing = false
         photoView = false
-        askDrop3d = false
         history.clear()
         refreshHistory()
         tree3d = runCatching { Tree3D.decode(tree3dFile().readText()) }.getOrNull()
@@ -429,7 +427,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 refreshHistory()
                 editing = false
                 photoView = true
-                askDrop3d = tree3d != null
+                writeTree3d(null)
                 imageIsScan = false
                 roi = null
                 roiMode = false
@@ -529,11 +527,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val next = tree3d?.between(led) ?: run { message = "Нужны верные соседи с обеих сторон"; return }
         record()
         writeTree3d(next)
-    }
-
-    fun dropTree3d() {
-        askDrop3d = false
-        writeTree3d(null)
     }
 
     fun select(led: Int?) {
@@ -754,7 +747,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         history.clear()
         refreshHistory()
         photoView = true
-        askDrop3d = tree3d != null
+        writeTree3d(null)
         selectedLed = null
         nextLed = firstMissing()
         persist()
