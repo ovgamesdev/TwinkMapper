@@ -1,5 +1,6 @@
 package app.twinkmapper
 
+import android.os.SystemClock
 import android.app.Application
 import android.content.Intent
 import android.graphics.Bitmap
@@ -842,12 +843,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         GtProtocol.xyBytes(model.points.map { DevPt(it.x, it.y) }) + ByteArray(model.points.size) { model.points[it].z.toByte() },
     )
 
+    private val stripStateAt = HashMap<String, Long>()
+
     /** Спрашивает ленту, что на ней; старая прошивка не ответит, тогда остаётся память телефона. */
     suspend fun refreshStripState(strip: Strip) {
-        val state = withContext(Dispatchers.IO) {
-            runCatching { TwinkClient(strip.host, strip.port).query3d() }.getOrNull()
-        } ?: return
-        val (on, crc) = state
+        if (busy) return
+        val key = strip.id + "@" + strip.host
+        val last = stripStateAt[key]
+        if (last != null && SystemClock.elapsedRealtime() - last < STRIP_STATE_MS) return
+        val query = { runCatching { TwinkClient(strip.host, strip.port).query3d() }.getOrNull() }
+        // прошивка отбрасывает частые пакеты только своих клиентов, поэтому очередь нужна лишь активной ленте:
+        // молчащая соседняя лента не должна её задерживать
+        val state = if (strip.id == activeId) device.queued(query) else withContext(Dispatchers.IO) { query() }
+        stripStateAt[key] = SystemClock.elapsedRealtime()
+        val (on, crc) = state ?: return
         if (on) {
             prefs.setDeviceCrc(strip.id, crc)
             markUploaded(strip.id, "3d")
@@ -856,19 +865,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private class ModelInfo(val stamp: Any?, val points: Int, val crc: Int, val hash: Int)
+    private val modelInfos = HashMap<String, ModelInfo>()
+
+    /** Сведения о 3D-модели ленты; файл читается и разбирается, только когда он изменился. */
+    private fun modelInfo(id: String): ModelInfo? {
+        val file = File(getApplication<Application>().filesDir, "tree3d_" + id.filter { it.isLetterOrDigit() } + ".txt")
+        val current = if (id == activeId) tree3d else null
+        if (id == activeId && current == null) return null
+        val stamp: Any = current ?: (file.lastModified() to file.length())
+        modelInfos[id]?.let { if (it.stamp == stamp) return it }
+        val model = current ?: runCatching { Tree3D.decode(file.readText()) }.getOrNull() ?: return null
+        return ModelInfo(stamp, model.points.size, crcOf(model), model.encode().hashCode()).also { modelInfos[id] = it }
+    }
+
     /** Строка о карте для ленты с 3D; null - на ленте не 3D, показывается плоская карта. */
     fun map3dLine(id: String): String? {
         if (uploadedKind(id) != "3d") return null
-        val model = if (id == activeId) tree3d else runCatching {
-            val name = "tree3d_" + id.filter { it.isLetterOrDigit() } + ".txt"
-            Tree3D.decode(File(getApplication<Application>().filesDir, name).readText())
-        }.getOrNull()
+        val model = modelInfo(id)
         val device = prefs.deviceCrc(id)
         val sent = prefs.sent3d(id)
         return when {
             model == null -> "3D-модель в приложении не сохранена"
-            if (device != null) device == crcOf(model) else sent == null || sent == model.encode().hashCode() -> "Карта 3D: ${model.points.size} точек · отправлена на ленту"
-            else -> "Карта 3D: ${model.points.size} точек · отличается от той, что на ленте"
+            if (device != null) device == model.crc else sent == null || sent == model.hash -> "Карта 3D: ${model.points} точек · отправлена на ленту"
+            else -> "Карта 3D: ${model.points} точек · отличается от той, что на ленте"
         }
     }
 
@@ -1145,6 +1165,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private companion object {
+        const val STRIP_STATE_MS = 30_000L
         const val MAX_IMAGE_SIDE = 2560
         /** Версия протокола скана, с которой работает приложение (SCAN_VERSION в parsing.ino). */
         const val SCAN_PROTOCOL = 1

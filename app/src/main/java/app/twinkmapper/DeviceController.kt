@@ -152,6 +152,9 @@ class DeviceController(
         }
     }
 
+    /** Запрос к активной ленте вне контроллера: через общую очередь, чтобы прошивка не отбросила пакет. */
+    suspend fun <T> queued(block: () -> T): T = net(block)
+
     private fun describe(e: Exception): String = when (e) {
         is TwinkClient.NoReplyException -> e.message + ". Проверьте IP и что телефон в той же Wi-Fi сети"
         else -> e.message ?: e.javaClass.simpleName
