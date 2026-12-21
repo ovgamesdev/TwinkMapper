@@ -1,5 +1,6 @@
 package app.twinkmapper.ui
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -28,11 +29,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.twinkmapper.MainViewModel
 import app.twinkmapper.core.Anchor
 import app.twinkmapper.core.TreeMerge
 import app.twinkmapper.core.TreeProjection
+import kotlin.math.cos
 import kotlin.math.roundToInt
 
 /** Мастер «Ёлка»: сканы с нескольких сторон, сшивка и выбор плоской карты. */
@@ -40,6 +43,7 @@ import kotlin.math.roundToInt
 fun TreeScreen(vm: MainViewModel) {
     BackHandler { vm.treeOpen = false }
     val result = vm.treeResult
+    val context = LocalContext.current
     val busy = vm.processing || vm.scanChecking
 
     Surface(Modifier.fillMaxSize()) {
@@ -62,6 +66,15 @@ fun TreeScreen(vm: MainViewModel) {
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             OutlinedButton(onClick = vm::startScanFlow, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                 Text("Снять ракурс ${vm.treeViews.size + 1}")
+            }
+            if (vm.treeViews.isNotEmpty()) {
+                OutlinedButton(
+                    onClick = {
+                        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, vm.treeDump())
+                        context.startActivity(Intent.createChooser(send, "Данные ракурсов"))
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Поделиться данными ракурсов") }
             }
             if (result == null) {
                 Button(onClick = vm::buildTree, enabled = vm.treeViews.size >= 3 && !busy, modifier = Modifier.fillMaxWidth()) {
@@ -89,13 +102,16 @@ fun TreeScreen(vm: MainViewModel) {
                         onClick = { vm.treeMode = TreeProjection.UNWRAP },
                         label = { Text("Развёртка") },
                     )
+                    FilterChip(selected = vm.treeMirror, onClick = { vm.treeMirror = !vm.treeMirror }, label = { Text("Отразить") })
                 }
                 Text(
                     (if (vm.treeMode == TreeProjection.PROJECT) "Передняя сторона: " else "Шов развёртки: ") + "${vm.treeTurn.roundToInt()}°",
                 )
                 Slider(value = vm.treeTurn, onValueChange = { vm.treeTurn = it }, valueRange = 0f..360f)
 
-                val map = remember(result, vm.treeMode, vm.treeTurn) { TreeMerge.layout(result, vm.treeMode, vm.treeTurn.toDouble()) }
+                val map = remember(result, vm.treeMode, vm.treeTurn, vm.treeMirror) {
+                    TreeMerge.layout(result, vm.treeMode, vm.treeTurn.toDouble(), vm.treeMirror)
+                }
                 Canvas(
                     Modifier.align(Alignment.CenterHorizontally).height(320.dp)
                         .aspectRatio(map.width.toFloat() / map.height, matchHeightConstraintsFirst = true)
@@ -104,7 +120,14 @@ fun TreeScreen(vm: MainViewModel) {
                     map.anchors.forEach {
                         // цвет идёт по номеру светодиода: спираль ленты должна читаться снизу вверх или сверху вниз
                         val color = if (it.kind == Anchor.DOUBTFUL) Color.White else Color.hsv(it.led * 300f / map.anchors.size, 1f, 1f)
-                        drawCircle(color, radius = 2.5.dp.toPx(), center = Offset(it.x * size.width, it.y * size.height))
+                        // на виде сбоку задняя сторона бледная и мельче, чтобы не путать её с передней
+                        val back = vm.treeMode == TreeProjection.PROJECT &&
+                            cos(result.theta[it.led] - Math.toRadians(vm.treeTurn.toDouble())) < 0
+                        drawCircle(
+                            color.copy(alpha = if (back) 0.2f else 1f),
+                            radius = (if (back) 1.5.dp else 2.5.dp).toPx(),
+                            center = Offset(it.x * size.width, it.y * size.height),
+                        )
                     }
                 }
                 Button(onClick = vm::saveTree, enabled = !busy, modifier = Modifier.fillMaxWidth()) {

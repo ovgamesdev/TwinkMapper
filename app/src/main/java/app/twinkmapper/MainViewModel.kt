@@ -120,6 +120,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var treeMode by mutableStateOf(TreeProjection.PROJECT)
     var treeTurn by mutableFloatStateOf(0f)
+    var treeMirror by mutableStateOf(false)
     private var treeLedCount = 0
         private set
 
@@ -702,11 +703,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Найденные точки всех ракурсов текстом: по ним можно повторить сшивку вне телефона. */
+    fun treeDump(): String = buildString {
+        appendLine("n=$treeLedCount")
+        treeViews.forEach { v ->
+            appendLine("view ${v.width} ${v.height}")
+            v.anchors.forEach { appendLine("${it.led},${it.x},${it.y},${it.kind}") }
+        }
+    }
+
     /** Записывает результат как обычную карту ленты: дальше её можно поправить и отправить. */
     fun saveTree() {
         val result = treeResult ?: return
         val owner = activeId ?: return
-        val map = TreeMerge.layout(result, treeMode, treeTurn.toDouble())
+        val map = TreeMerge.layout(result, treeMode, treeTurn.toDouble(), treeMirror)
         viewModelScope.launch {
             processing = true
             try {

@@ -442,7 +442,7 @@ object TreeMerge {
      * Плоская карта. [turnDeg] - для [TreeProjection.PROJECT] азимут передней стороны, для [TreeProjection.UNWRAP]
      * место шва развёртки. Большая сторона «фото» около 1024.
      */
-    fun layout(res: TreeResult, mode: TreeProjection, turnDeg: Double): TreeMap {
+    fun layout(res: TreeResult, mode: TreeProjection, turnDeg: Double, mirror: Boolean = false): TreeMap {
         val n = res.theta.size
         val turn = Math.toRadians(turnDeg)
         val rm = if (mode == TreeProjection.UNWRAP) res.r.average() else res.r.max()
@@ -458,7 +458,8 @@ object TreeMerge {
         val w = ceil(spanX * s + 2 * pad).toInt()
         val hgt = ceil(spanY * s + 2 * pad).toInt()
         return TreeMap(w, hgt, (0 until n).map {
-            Anchor(it, ((pad + xs[it] * s) / w).toFloat(), ((pad + (hMax - res.h[it]) * s) / hgt).toFloat(), res.kinds[it])
+            val x = ((pad + xs[it] * s) / w).toFloat()
+            Anchor(it, if (mirror) 1 - x else x, ((pad + (hMax - res.h[it]) * s) / hgt).toFloat(), res.kinds[it])
         })
     }
 }
