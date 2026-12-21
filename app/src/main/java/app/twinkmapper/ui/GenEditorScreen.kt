@@ -1,5 +1,7 @@
 package app.twinkmapper.ui
 
+import android.content.Intent
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -37,6 +39,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.twinkmapper.DeviceController
 import app.twinkmapper.MainViewModel
@@ -45,6 +49,7 @@ import app.twinkmapper.core.GenEffect
 import app.twinkmapper.core.GenEngine
 import app.twinkmapper.core.GenExamples
 import app.twinkmapper.core.GenRenderer
+import app.twinkmapper.core.GenShare
 import app.twinkmapper.core.GtEffects
 import kotlinx.coroutines.delay
 
@@ -168,6 +173,34 @@ fun GenEditorScreen(vm: MainViewModel) {
                 )
             }
         }
+    }
+    // обмен эффектом строкой: отправить текстом или вставить из буфера обмена
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(
+            onClick = {
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, GenShare.shareText(e))
+                }
+                context.startActivity(Intent.createChooser(send, "Поделиться эффектом"))
+            },
+            enabled = e.isValid(),
+            modifier = Modifier.weight(1f),
+        ) { Text("Поделиться") }
+        OutlinedButton(
+            onClick = {
+                val fx = GenShare.decode(clipboard.getText()?.text.orEmpty())
+                if (fx == null) {
+                    Toast.makeText(context, "В буфере обмена нет строки эффекта (GTFX1:...)", Toast.LENGTH_SHORT).show()
+                } else {
+                    d.editEffect(fx)
+                    Toast.makeText(context, "Эффект «${fx.name}» вставлен, проверьте и сохраните", Toast.LENGTH_SHORT).show()
+                }
+            },
+            modifier = Modifier.weight(1f),
+        ) { Text("Вставить") }
     }
     if (d.editorBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
