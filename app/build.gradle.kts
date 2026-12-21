@@ -7,6 +7,8 @@ plugins {
 // ключ и пароль лежат вне проекта, в %USERPROFILE%\.gradle\gradle.properties
 val keystorePath = providers.gradleProperty("TWINK_KEYSTORE").orNull
 if (keystorePath == null) logger.warn("TWINK_KEYSTORE не задан: release соберётся без подписи")
+val keystorePassword = providers.gradleProperty("TWINK_PASSWORD").orNull
+if (keystorePath != null && keystorePassword == null) throw GradleException("TWINK_KEYSTORE задан, а TWINK_PASSWORD нет: добавьте пароль в %USERPROFILE%\\.gradle\\gradle.properties")
 
 android {
     namespace = "app.twinkmapper"
@@ -24,7 +26,7 @@ android {
         if (keystorePath != null) {
             create("own") {
                 storeFile = file(keystorePath)
-                storePassword = providers.gradleProperty("TWINK_PASSWORD").get()
+                storePassword = keystorePassword
                 keyAlias = "twinkmapper"
                 keyPassword = storePassword
             }
