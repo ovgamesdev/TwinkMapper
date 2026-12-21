@@ -119,6 +119,12 @@ object GtProtocol {
     /** Бит возможностей: прошивка принимает x, y, z. */
     const val CAP_3D = 4
 
+    /** Бит возможностей: прошивка умеет подсвечивать один светодиод. */
+    const val CAP_HIGHLIGHT = 8
+
+    /** Зажечь только светодиод [led]; null - выключить подсветку. */
+    fun highlight(led: Int?) = pkt(3, 9, ((led ?: 0) shr 8) and 0xFF, (led ?: 0) and 0xFF, if (led == null) 0 else 1)
+
     /** Пачка z: те же номера, что и в [xyChunk]. */
     fun zChunk(first: Int, z: ByteArray): ByteArray {
         val cnt = minOf(XY_CHUNK, z.size - first)

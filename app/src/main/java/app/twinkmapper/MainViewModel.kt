@@ -781,6 +781,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             .onFailure { message = "Не удалось сохранить 3D-модель: ${it.message}" }
     }
 
+    var highlightOn by mutableStateOf(false)
+        private set
+
+    suspend fun sendHighlight(led: Int?) {
+        val strip = active ?: return
+        withContext(Dispatchers.IO) { runCatching { TwinkClient(strip.host, strip.port).highlight(led) } }
+    }
+
+    fun toggleHighlight() {
+        if (highlightOn) {
+            highlightOn = false
+            viewModelScope.launch { sendHighlight(null) }
+            return
+        }
+        val strip = active ?: return
+        viewModelScope.launch {
+            val caps = withContext(Dispatchers.IO) {
+                runCatching { TwinkClient(strip.host, strip.port).queryIdentity()?.caps }.getOrNull()
+            }
+            if (caps != null && caps and GtProtocol.CAP_HIGHLIGHT != 0) highlightOn = true
+            else message = "Подсветка недоступна: лента не отвечает или нужно обновить прошивку"
+        }
+    }
+
     fun sendTree3d(model: Tree3D) {
         val strip = active ?: return
         if (processing) return

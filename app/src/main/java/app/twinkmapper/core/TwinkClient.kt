@@ -227,6 +227,11 @@ class TwinkClient(private val host: String, private val port: Int = GtProtocol.D
         }
     }
 
+    /** Одна посылка без ответа: приложение повторяет её, пока точка выбрана. */
+    fun highlight(led: Int?) {
+        DatagramSocket().use { send(it, InetAddress.getByName(host), GtProtocol.highlight(led)) }
+    }
+
     /** Записывает x, y, z. Потерянные пачки досылаются, до подтверждения лента хранит прежнюю карту. */
     fun upload3d(tree: Tree3D) {
         val caps = queryIdentity()?.caps ?: throw NoReplyException(host, port)

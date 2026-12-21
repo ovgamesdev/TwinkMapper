@@ -24,6 +24,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +49,14 @@ fun TreeScreen(vm: MainViewModel) {
     val result = vm.treeResult
     val context = LocalContext.current
     val busy = vm.processing || vm.scanChecking
+    var confirmReplace by remember { mutableStateOf(false) }
+    if (confirmReplace) {
+        ConfirmDialog(
+            text = "Заменить сохранённую 3D-модель? Ручные правки в ней пропадут.",
+            onYes = { confirmReplace = false; vm.saveTree3d() },
+            onDismiss = { confirmReplace = false },
+        )
+    }
 
     Surface(Modifier.fillMaxSize()) {
         Column(
@@ -136,7 +147,7 @@ fun TreeScreen(vm: MainViewModel) {
                     Tree3D.from(result, vm.treeTurn.toDouble(), vm.treeMirror)
                 }
                 Tree3DView(model)
-                OutlinedButton(onClick = vm::saveTree3d, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = { if (vm.tree3d == null) vm.saveTree3d() else confirmReplace = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                     Text("Сохранить 3D-модель")
                 }
                 Button(onClick = { vm.sendTree3d(model) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {

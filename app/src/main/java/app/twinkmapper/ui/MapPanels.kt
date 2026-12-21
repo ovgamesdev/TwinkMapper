@@ -6,6 +6,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
+import kotlinx.coroutines.delay
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -25,7 +29,19 @@ fun MapPanel(vm: MainViewModel, camera: Camera3D, onScan: () -> Unit) {
     val show3d = tree != null && !vm.photoView
     val busy = vm.sending || vm.processing || vm.scanChecking
     Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
-        vm.selectedLed?.let { Text("Светодиод №$it") }
+        val led = vm.selectedLed
+        LaunchedEffect(vm.highlightOn, led, strip.id) {
+            if (!vm.highlightOn) return@LaunchedEffect
+            if (led == null) vm.sendHighlight(null)
+            while (led != null) {
+                vm.sendHighlight(led)
+                delay(2000)
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = vm.highlightOn, onClick = vm::toggleHighlight, label = { Text("Подсветка на ёлке") })
+            if (led != null) Text("Светодиод №$led")
+        }
         if (tree != null && vm.image != null && !vm.editing) {
             TextButton(onClick = { vm.photoView = !vm.photoView }) { Text(if (show3d) "Показать фото" else "Показать 3D") }
         }

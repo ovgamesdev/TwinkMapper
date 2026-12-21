@@ -426,7 +426,7 @@ private fun ShiftDialog(vm: MainViewModel, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun ConfirmDialog(text: String, onYes: () -> Unit, onDismiss: () -> Unit) {
+internal fun ConfirmDialog(text: String, onYes: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         text = { Text(text) },
