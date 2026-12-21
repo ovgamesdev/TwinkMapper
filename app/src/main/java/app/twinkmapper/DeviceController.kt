@@ -124,6 +124,15 @@ class DeviceController(
     var schedule by mutableStateOf<ScheduleInfo?>(null)
         private set
 
+    /**
+     * Настройки и расписание из прошлого подключения: показываются, пока лента не ответила, менять их нельзя.
+     * Часы ленты в кэше устарели, поэтому экран их не показывает, пока нет живого ответа.
+     */
+    var cachedConfig by mutableStateOf<DeviceConfig?>(null)
+        private set
+    var cachedSchedule by mutableStateOf<ScheduleInfo?>(null)
+        private set
+
     private val netLock = Mutex()
     private var lastNet = 0L
     private val pending = LinkedHashMap<String, ByteArray>()
@@ -202,6 +211,8 @@ class DeviceController(
         globals = cache.globals
         userFx = cache.slots?.let { GenInfo(cache.genVersion, it) }
         effect = cached(effectIndex)
+        cachedConfig = cache.config
+        cachedSchedule = cache.scheduleStatus?.let { s -> cache.rules?.let { ScheduleInfo(s, it) } }
     }
 
     private fun cached(index: Int): EffectParams? =
@@ -217,6 +228,9 @@ class DeviceController(
             globals = globals ?: cache.globals,
             genVersion = userFx?.version ?: cache.genVersion,
             slots = userFx?.slots ?: cache.slots,
+            config = config ?: cache.config,
+            scheduleStatus = schedule?.status ?: cache.scheduleStatus,
+            rules = schedule?.rules ?: cache.rules,
         )
         saveCache(id, cache.encode())
     }
@@ -235,6 +249,7 @@ class DeviceController(
                 val c = net { TwinkClient(h, p).queryConfig() }
                 if (gen != epoch) return@launch
                 config = c
+                saveEffects()
                 lastConfigMs = SystemClock.elapsedRealtime()
                 c.currentEffect?.let { effectIndex = it }
                 onLedCount(c.ledCount) // число светодиодов всегда берём с ленты, вручную его вводить не нужно
@@ -248,6 +263,9 @@ class DeviceController(
                 throw e
             } catch (e: Exception) {
                 if (gen != epoch) return@launch
+                // связи нет: последние известные настройки остаются на экране, но недоступны для правки
+                config?.let { cachedConfig = it }
+                schedule?.let { cachedSchedule = it }
                 config = null
                 effect = null
                 effectFresh = false
@@ -348,7 +366,10 @@ class DeviceController(
                     pending.remove(e.key)
                     v
                 }
-            } ?: return
+            } ?: run {
+                saveEffects()   // очередь опустела: настройки и правила, которые только что менялись, уходят в кэш
+                return
+            }
             val h = host()
             val p = port()
             try {
@@ -454,7 +475,12 @@ class DeviceController(
             val p = port()
             try {
                 val first = net { TwinkClient(h, p).queryScheduleStatus() } ?: run {
-                    if (gen == epoch) schedule = null // прошивка без расписания
+                    if (gen == epoch) {
+                        schedule = null // прошивка без расписания
+                        cachedSchedule = null
+                        cache = cache.copy(scheduleStatus = null, rules = null)
+                        saveEffects()
+                    }
                     return@launch
                 }
                 var st: ScheduleStatus = first
@@ -465,7 +491,10 @@ class DeviceController(
                     st = net { TwinkClient(h, p).queryScheduleStatus() } ?: st
                 }
                 val rules = (0 until st.ruleCount.coerceAtMost(MAX_RULES)).map { i -> net { TwinkClient(h, p).queryRule(i) } }
-                if (gen == epoch) schedule = ScheduleInfo(st, rules)
+                if (gen == epoch) {
+                    schedule = ScheduleInfo(st, rules)
+                    saveEffects()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

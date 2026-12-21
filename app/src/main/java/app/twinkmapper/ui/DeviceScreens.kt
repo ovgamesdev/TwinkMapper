@@ -36,7 +36,9 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,11 +65,14 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/** false - значения на экране из кэша, лента ещё не подтвердила их: переключатели, ползунки и кнопки заблокированы. */
+internal val LocalControlsEnabled = staticCompositionLocalOf { true }
+
 @Composable
 internal fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(checked = checked, onCheckedChange = onChange, enabled = LocalControlsEnabled.current)
     }
 }
 
@@ -101,6 +106,7 @@ internal fun SliderRow(
             value = value.coerceIn(min, max).toFloat(),
             onValueChange = { onChange(it.roundToInt()) },
             valueRange = min.toFloat()..max.toFloat(),
+            enabled = LocalControlsEnabled.current,
         )
     }
 }
@@ -160,16 +166,17 @@ fun ConfigScreen(vm: MainViewModel) {
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
 
-        val c = d.config
-        if (c == null) {
-            if (!busy) {
-                Text(
-                    if (vm.active == null) "Выберите ленту или найдите её в сети." else "Нет связи с лентой «${vm.active?.name}». Проверьте питание и Wi-Fi или найдите ленты заново.",
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-        } else {
+        // пока лента не ответила, показываем то, что она сообщала в прошлый раз, но не даём это менять
+        val live = d.config
+        val c = live ?: d.cachedConfig
+        if (live == null && !busy) {
+            Text(
+                if (vm.active == null) "Выберите ленту или найдите её в сети." else "Нет связи с лентой «${vm.active?.name}». Проверьте питание и Wi-Fi или найдите ленты заново.",
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        if (c != null) CompositionLocalProvider(LocalControlsEnabled provides (live != null)) {
             HorizontalDivider()
             var count by remember(c.ledCount) { mutableStateOf(c.ledCount.toString()) }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -182,7 +189,7 @@ fun ConfigScreen(vm: MainViewModel) {
                 )
                 OutlinedButton(
                     onClick = { count.toIntOrNull()?.let(d::setLedCount) },
-                    enabled = (count.toIntOrNull() ?: c.ledCount) != c.ledCount,
+                    enabled = live != null && (count.toIntOrNull() ?: c.ledCount) != c.ledCount,
                 ) { Text("Применить") }
             }
             SwitchRow("Питание", c.power, d::setPower)
@@ -198,10 +205,10 @@ fun ConfigScreen(vm: MainViewModel) {
             SwitchRow("Случайный порядок", c.random, d::setRandomSwitch)
             SliderRow("Период смены, мин", c.periodMin, 1, 10, d::setSwitchPeriod)
 
-            val sc = d.schedule
+            val sc = d.schedule ?: d.cachedSchedule
             if (sc != null) {
                 HorizontalDivider()
-                ScheduleSection(d, sc)
+                ScheduleSection(d, sc, live = d.schedule != null)
             }
         }
     }
@@ -230,10 +237,11 @@ private fun timeLine(st: ScheduleStatus): String = when (st.timeSource) {
 
 /** Расписание вкл/выкл: время берётся из NTP или с телефона, правила хранятся в ленте. */
 @Composable
-private fun ScheduleSection(d: DeviceController, info: ScheduleInfo) {
+private fun ScheduleSection(d: DeviceController, info: ScheduleInfo, live: Boolean) {
     Text("Расписание вкл/выкл", style = MaterialTheme.typography.titleMedium)
-    Text(timeLine(info.status), style = MaterialTheme.typography.bodyMedium)
-    if (info.status.timeSource == 0) {
+    // часы в кэше давно ушли вперёд: время показываем только по живому ответу
+    Text(if (live) timeLine(info.status) else "Время на ленте: читаю с ленты…", style = MaterialTheme.typography.bodyMedium)
+    if (live && info.status.timeSource == 0) {
         OutlinedButton(onClick = d::syncTime) { Text("Синхронизировать с телефоном") }
     }
     info.rules.forEachIndexed { i, r -> RuleCard(d, i, r) }
@@ -249,6 +257,7 @@ private fun ScheduleSection(d: DeviceController, info: ScheduleInfo) {
 @Composable
 private fun RuleCard(d: DeviceController, index: Int, r: ScheduleRule) {
     val ctx = LocalContext.current
+    val on = LocalControlsEnabled.current
     fun pick(current: Int, onPicked: (Int) -> Unit) {
         TimePickerDialog(ctx, { _, h, m -> onPicked(h * 60 + m) }, current / 60, current % 60, true).show()
     }
@@ -256,13 +265,13 @@ private fun RuleCard(d: DeviceController, index: Int, r: ScheduleRule) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SwitchRow("Правило ${index + 1}", r.enabled) { d.setRuleEnabled(index, it) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { pick(r.onMin) { d.setRuleOn(index, it) } }) { Text("Вкл ${hhmm(r.onMin)}") }
-                OutlinedButton(onClick = { pick(r.offMin) { d.setRuleOff(index, it) } }) { Text("Выкл ${hhmm(r.offMin)}") }
+                OutlinedButton(onClick = { pick(r.onMin) { d.setRuleOn(index, it) } }, enabled = on) { Text("Вкл ${hhmm(r.onMin)}") }
+                OutlinedButton(onClick = { pick(r.offMin) { d.setRuleOff(index, it) } }, enabled = on) { Text("Выкл ${hhmm(r.offMin)}") }
             }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 DAY_LABELS.forEachIndexed { day, label ->
                     val selected = ((r.days shr day) and 1) == 1
-                    FilterChip(selected = selected, onClick = { d.setRuleDay(index, day, !selected) }, label = { Text(label) })
+                    FilterChip(selected = selected, onClick = { d.setRuleDay(index, day, !selected) }, enabled = on, label = { Text(label) })
                 }
             }
             if (r.enabled && r.onMin == r.offMin) {
