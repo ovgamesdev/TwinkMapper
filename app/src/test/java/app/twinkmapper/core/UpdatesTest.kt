@@ -6,6 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -66,6 +67,15 @@ class UpdatesTest {
                 t.join(5000)
             }
             assertArrayEquals(image, got.toByteArray())
+        }
+    }
+
+    @Test fun imageCheck() {
+        EspOta.checkImage(byteArrayOf(0xE9.toByte(), 1))
+        assertThrows(IOException::class.java) { EspOta.checkImage(byteArrayOf()) }
+        assertThrows(IOException::class.java) { EspOta.checkImage(byteArrayOf(0x50, 0x4B, 3, 4)) } // zip
+        assertThrows(IOException::class.java) {
+            EspOta.checkImage(ByteArray(EspOta.MAX_IMAGE + 1).also { it[0] = 0xE9.toByte() })
         }
     }
 

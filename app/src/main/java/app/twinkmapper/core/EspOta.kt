@@ -15,11 +15,13 @@ import java.security.MessageDigest
 object EspOta {
     const val PORT = 8266
 
+    /** Больше этого в память ESP8266 с 4 МБ флеша не поместится: чужой файл отсекаем сразу. */
+    const val MAX_IMAGE = 2 * 1024 * 1024
+
     class PasswordException(message: String) : IOException(message)
 
     fun upload(host: String, image: ByteArray, password: String?, port: Int = PORT, progress: (Float) -> Unit) {
-        // 0xE9 - первый байт любого образа ESP8266
-        if (image.isEmpty() || image[0] != 0xE9.toByte()) throw IOException("Это не файл прошивки")
+        checkImage(image)
         ServerSocket(0).use { server ->
             invite(InetAddress.getByName(host), port, server.localPort, image, password)
             server.soTimeout = 10_000
@@ -53,6 +55,13 @@ object EspOta {
                 while ("OK" !in tail) readAnswer()
             }
         }
+    }
+
+    /** Проверка файла до отправки: для прошивки из релиза и из файла на телефоне одна и та же. */
+    fun checkImage(image: ByteArray) {
+        // 0xE9 - первый байт любого образа ESP8266
+        if (image.isEmpty() || image[0] != 0xE9.toByte()) throw IOException("Это не файл прошивки")
+        if (image.size > MAX_IMAGE) throw IOException("Файл слишком большой для прошивки ESP8266")
     }
 
     private fun invite(address: InetAddress, port: Int, localPort: Int, image: ByteArray, password: String?) {

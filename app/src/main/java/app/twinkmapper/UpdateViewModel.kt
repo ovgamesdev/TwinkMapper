@@ -1,6 +1,8 @@
 package app.twinkmapper
 
 import android.app.Application
+import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -17,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 
@@ -24,6 +27,9 @@ import java.io.IOException
 data class FirmwareOffer(val strip: Strip, val current: Version?, val release: Release, val skipFirst: Boolean) {
     val newer: Boolean get() = current == null || release.version > current
 }
+
+/** Файл прошивки, выбранный на телефоне и уже прочитанный в память. */
+data class PickedFirmware(val name: String, val size: Int)
 
 /** Обновление приложения и прошивки из релизов GitHub. */
 class UpdateViewModel(app: Application) : AndroidViewModel(app) {
@@ -47,6 +53,12 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var passwordNeeded by mutableStateOf(false)
         private set
+
+    /** Выбранный файл ждёт подтверждения; образ и лента хранятся отдельно, чтобы повторить после ввода пароля. */
+    var picked by mutableStateOf<PickedFirmware?>(null)
+        private set
+    private var pickedImage: ByteArray? = null
+    private var pickedStrip: Strip? = null
 
     private val dir get() = File(getApplication<Application>().cacheDir, "updates").apply { mkdirs() }
 
@@ -118,6 +130,7 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
             fwStatus = "В релизе нет сборки для этой платы"
             return
         }
+        clearPicked()
         firmwareJob {
             passwordNeeded = false
             fwProgress = 0f
@@ -132,16 +145,7 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) { EspOta.upload(o.strip.host, image, password) { fwProgress = it } }
             fwStatus = "Лента перезагружается…"
             fwProgress = null
-            val version = withContext(Dispatchers.IO) {
-                val client = TwinkClient(o.strip.host, o.strip.port)
-                var v: Version? = null
-                var attempts = 0
-                while (v != o.release.version && attempts++ < 20) {
-                    delay(2000)
-                    v = runCatching { client.queryFirmwareVersion(attempts = 1) }.getOrNull()
-                }
-                v
-            }
+            val version = waitForFirmware(o.strip, o.release.version)
             if (version == o.release.version) {
                 offer = o.copy(current = version)
                 fwStatus = "Готово: прошивка $version"
@@ -152,8 +156,90 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Ждёт, пока лента вернётся: с версией [expected] или, если она неизвестна, с любой. */
+    private suspend fun waitForFirmware(strip: Strip, expected: Version?): Version? = withContext(Dispatchers.IO) {
+        val client = TwinkClient(strip.host, strip.port)
+        var v: Version? = null
+        var attempts = 0
+        while (attempts++ < 20 && (if (expected != null) v != expected else v == null)) {
+            delay(2000)
+            v = runCatching { client.queryFirmwareVersion(attempts = 1) }.getOrNull()
+        }
+        v
+    }
+
+    /** Файл прошивки с телефона: скачанный релиз или собранный вручную. Заливается только после подтверждения. */
+    fun pickFirmware(uri: Uri) {
+        clearPicked()
+        firmwareJob {
+            fwStatus = "Чтение файла…"
+            val (name, image) = withContext(Dispatchers.IO) { readFirmwareFile(uri) }
+            EspOta.checkImage(image)
+            pickedImage = image
+            picked = PickedFirmware(name, image.size)
+            fwStatus = ""
+        }
+    }
+
+    fun clearPicked() {
+        picked = null
+        pickedImage = null
+        pickedStrip = null
+    }
+
+    /** Залить выбранный файл на [strip] и дождаться, что лента снова отвечает. Версию заранее знать нельзя. */
+    fun flashPicked(strip: Strip, password: String?, done: () -> Unit) {
+        val image = pickedImage ?: return
+        picked = null
+        pickedStrip = strip
+        firmwareJob {
+            passwordNeeded = false
+            fwProgress = 0f
+            fwStatus = "Прошивка… не выключайте ленту и не закрывайте приложение"
+            withContext(Dispatchers.IO) { EspOta.upload(strip.host, image, password) { fwProgress = it } }
+            fwStatus = "Лента перезагружается…"
+            fwProgress = null
+            val version = waitForFirmware(strip, null)
+            if (version != null) {
+                clearPicked()
+                offer = null
+                fwStatus = "Готово: лента ответила, прошивка $version"
+                done()
+            } else {
+                fwStatus = "Файл залит, но лента не ответила. Проверьте питание и пин ленты, затем найдите ленты заново"
+            }
+        }
+    }
+
+    /** Пароль введён: повторить то, что его потребовало, - файл с телефона или релиз. */
+    fun retryWithPassword(password: String, done: () -> Unit) {
+        val strip = pickedStrip
+        if (pickedImage != null && strip != null) flashPicked(strip, password, done) else flash(password, done)
+    }
+
+    private fun readFirmwareFile(uri: Uri): Pair<String, ByteArray> {
+        val resolver = getApplication<Application>().contentResolver
+        var name = "firmware.bin"
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst() && !it.isNull(0)) name = it.getString(0)
+        }
+        val out = ByteArrayOutputStream()
+        val input = resolver.openInputStream(uri) ?: throw IOException("Не удалось открыть файл")
+        input.use {
+            val buffer = ByteArray(32 * 1024)
+            while (true) {
+                val n = it.read(buffer)
+                if (n < 0) break
+                out.write(buffer, 0, n)
+                if (out.size() > EspOta.MAX_IMAGE) throw IOException("Файл слишком большой для прошивки ESP8266")
+            }
+        }
+        return name to out.toByteArray()
+    }
+
     fun cancelPassword() {
         passwordNeeded = false
+        clearPicked()
     }
 
     private fun firmwareJob(block: suspend () -> Unit) {

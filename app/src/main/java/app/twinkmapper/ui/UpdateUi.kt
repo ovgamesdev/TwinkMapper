@@ -1,5 +1,7 @@
 package app.twinkmapper.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,6 +37,9 @@ fun UpdateSection(vm: MainViewModel, updates: UpdateViewModel = viewModel()) {
     var password by remember { mutableStateOf("") }
     val strip = vm.active
     val offer = updates.offer?.takeIf { it.strip.id == strip?.id }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) updates.pickFirmware(uri)
+    }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Обновления", style = MaterialTheme.typography.titleMedium)
@@ -51,6 +56,9 @@ fun UpdateSection(vm: MainViewModel, updates: UpdateViewModel = viewModel()) {
             }
             OutlinedButton(onClick = { updates.checkFirmware(strip) }, enabled = !updates.fwBusy && !vm.busy) {
                 Text("Проверить прошивку")
+            }
+            OutlinedButton(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !updates.fwBusy && !vm.busy) {
+                Text("Прошить из файла…")
             }
         }
 
@@ -83,6 +91,29 @@ fun UpdateSection(vm: MainViewModel, updates: UpdateViewModel = viewModel()) {
         )
     }
 
+    val picked = updates.picked
+    if (picked != null && strip != null) {
+        AlertDialog(
+            onDismissRequest = updates::clearPicked,
+            title = { Text("Прошить из файла") },
+            text = {
+                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                    Text(
+                        "Файл: ${picked.name} (${(picked.size + 1023) / 1024} КБ)\nЛента: ${strip.name}\n\n" +
+                            "Файл заливается как есть: приложение не знает, для той ли он платы и пина. " +
+                            "Подходит firmware.bin из PlatformIO или .bin из релиза. " +
+                            "Если лента после прошивки не появится, залейте рабочую версию по USB. " +
+                            "Сеть, карта и эффекты остаются, если это прошивка этого форка.",
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { updates.flashPicked(strip, null) { vm.device.refresh() } }) { Text("Прошить") }
+            },
+            dismissButton = { TextButton(onClick = updates::clearPicked) { Text("Отмена") } },
+        )
+    }
+
     if (updates.passwordNeeded) {
         AlertDialog(
             onDismissRequest = updates::cancelPassword,
@@ -98,7 +129,7 @@ fun UpdateSection(vm: MainViewModel, updates: UpdateViewModel = viewModel()) {
             },
             confirmButton = {
                 TextButton(
-                    onClick = { updates.flash(password) { vm.device.refresh() } },
+                    onClick = { updates.retryWithPassword(password) { vm.device.refresh() } },
                     enabled = password.isNotEmpty(),
                 ) { Text("Прошить") }
             },
