@@ -173,7 +173,9 @@ class DeviceController(
 
     private fun describe(e: Exception): String = when (e) {
         is TwinkClient.NoReplyException -> e.message + ". Проверьте IP и что телефон в той же Wi-Fi сети"
-        else -> e.message ?: e.javaClass.simpleName
+        else -> if (e.message?.contains("EPERM") == true)
+            "Android заблокировал приложению доступ к сети. Проверьте VPN и ограничения батареи и трафика"
+        else e.message ?: e.javaClass.simpleName
     }
 
     // ---------- подключение ----------

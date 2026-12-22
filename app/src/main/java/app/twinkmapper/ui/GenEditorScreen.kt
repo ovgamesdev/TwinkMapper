@@ -41,7 +41,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import app.twinkmapper.DeviceController
 import app.twinkmapper.MainViewModel
 import app.twinkmapper.core.GenEditor
@@ -77,10 +80,15 @@ fun GenEditorScreen(vm: MainViewModel) {
 
     BackHandler { close() }
     // лента показывает черновик 30 секунд после последнего пакета: пока редактор открыт, освежаем его
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(DRAFT_KEEPALIVE_MS)
-            d.keepDraft()
+    // только пока приложение на экране: в фоне Android может запретить сеть (ошибка EPERM)
+    @Suppress("DEPRECATION")
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(owner) {
+        owner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                d.keepDraft() // сразу после возвращения лента снова показывает черновик
+                delay(DRAFT_KEEPALIVE_MS)
+            }
         }
     }
 
