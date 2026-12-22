@@ -69,7 +69,8 @@ fun UpdateSection(vm: MainViewModel, updates: UpdateViewModel = viewModel()) {
             text = {
                 Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
                     Text(
-                        "Сборка с GitHub рассчитана на ленту на GPIO1 и не содержит пароля обновления по Wi-Fi. " +
+                        "Сборка с GitHub рассчитана на ленту на D1 (GPIO5), как в оригинале, и не содержит пароля обновления по Wi-Fi. " +
+                            "Если лента подключена к другому пину, после прошивки она не засветится: прошейте свою сборку с нужным LED_PIN. " +
                             "Если вы собирали прошивку со своими настройками, они не сохранятся. " +
                             "Сеть, карта и эффекты останутся.\n\n${offer.release.notes}",
                     )
