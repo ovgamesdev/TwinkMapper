@@ -8,8 +8,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import app.twinkmapper.core.EspImage
 import app.twinkmapper.core.EspOta
 import app.twinkmapper.core.GitHubReleases
+import app.twinkmapper.core.ImageInfo
 import app.twinkmapper.core.Release
 import app.twinkmapper.core.Strip
 import app.twinkmapper.core.TwinkClient
@@ -29,7 +31,7 @@ data class FirmwareOffer(val strip: Strip, val current: Version?, val release: R
 }
 
 /** Файл прошивки, выбранный на телефоне и уже прочитанный в память. */
-data class PickedFirmware(val name: String, val size: Int)
+data class PickedFirmware(val name: String, val size: Int, val info: ImageInfo)
 
 /** Обновление приложения и прошивки из релизов GitHub. */
 class UpdateViewModel(app: Application) : AndroidViewModel(app) {
@@ -140,6 +142,7 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
                 GitHubReleases.download(asset, file) { fwProgress = it }
                 file.readBytes()
             }
+            EspImage.inspect(image) // на случай испорченного релиза: на ленту уйдёт только целый файл
             fwStatus = "Прошивка… не выключайте ленту и не закрывайте приложение"
             fwProgress = 0f
             withContext(Dispatchers.IO) { EspOta.upload(o.strip.host, image, password) { fwProgress = it } }
@@ -174,9 +177,9 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
         firmwareJob {
             fwStatus = "Чтение файла…"
             val (name, image) = withContext(Dispatchers.IO) { readFirmwareFile(uri) }
-            EspOta.checkImage(image)
+            val info = EspImage.inspect(image) // структура, суммы, CRC файла, чужой чип
             pickedImage = image
-            picked = PickedFirmware(name, image.size)
+            picked = PickedFirmware(name, image.size, info)
             fwStatus = ""
         }
     }

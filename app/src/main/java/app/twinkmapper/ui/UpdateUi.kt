@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.twinkmapper.MainViewModel
 import app.twinkmapper.UpdateViewModel
+import app.twinkmapper.core.EspImage
 
 /** Секция внизу вкладки «Лента»: прошивка выбранной ленты и само приложение. */
 @Composable
@@ -93,22 +94,42 @@ fun UpdateSection(vm: MainViewModel, updates: UpdateViewModel = viewModel()) {
 
     val picked = updates.picked
     if (picked != null && strip != null) {
+        val info = picked.info
+        val warnings = buildList {
+            if (!info.gyverTwink) {
+                add("В файле нет строк GyverTwink: возможно, это прошивка другого проекта, и лента перестанет работать как гирлянда.")
+            }
+            EspImage.skipFirstMismatch(picked.name, strip.skipFirst)?.let { add(it) }
+        }
+        val flash = info.flashKb?.let { if (it >= 1024) "${it / 1024} МБ" else "$it КБ" } ?: "неизвестен"
         AlertDialog(
             onDismissRequest = updates::clearPicked,
             title = { Text("Прошить из файла") },
             text = {
                 Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
                     Text(
-                        "Файл: ${picked.name} (${(picked.size + 1023) / 1024} КБ)\nЛента: ${strip.name}\n\n" +
-                            "Файл заливается как есть: приложение не знает, для той ли он платы и пина. " +
-                            "Подходит firmware.bin из PlatformIO или .bin из релиза. " +
-                            "Если лента после прошивки не появится, залейте рабочую версию по USB. " +
-                            "Сеть, карта и эффекты остаются, если это прошивка этого форка.",
+                        buildString {
+                            append("Файл: ${picked.name} (${(picked.size + 1023) / 1024} КБ)\nЛента: ${strip.name}\n\n")
+                            append("Проверено: образ ESP8266, ")
+                            append(
+                                if (info.crcChecked) "контрольные суммы и CRC файла сходятся.\n"
+                                else "контрольные суммы сходятся (CRC файла в этой сборке нет).\n",
+                            )
+                            append("Флеш по заголовку: $flash, ${info.flashMode}.\n")
+                            if (warnings.isNotEmpty()) append("\nВнимание:\n" + warnings.joinToString("\n") { "• $it" } + "\n")
+                            append(
+                                "\nПин ленты в файле проверить нельзя: если он собран не под ваш пин, лента не засветится. " +
+                                    "Тогда залейте рабочую версию по Wi-Fi или USB. " +
+                                    "Сеть, карта и эффекты остаются, если это прошивка этого форка.",
+                            )
+                        },
                     )
                 }
             },
             confirmButton = {
-                TextButton(onClick = { updates.flashPicked(strip, null) { vm.device.refresh() } }) { Text("Прошить") }
+                TextButton(onClick = { updates.flashPicked(strip, null) { vm.device.refresh() } }) {
+                    Text(if (warnings.isEmpty()) "Прошить" else "Всё равно прошить")
+                }
             },
             dismissButton = { TextButton(onClick = updates::clearPicked) { Text("Отмена") } },
         )
