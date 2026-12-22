@@ -57,10 +57,11 @@ class TwinkClient(private val host: String, private val port: Int = GtProtocol.D
 
     /**
      * Кто это: номер чипа и возможности прошивки (см. [GtProtocol.parseIdentity]); null — не ответила.
-     * Лента отвечает с задержкой (последний октет IP × 2 мс, до полусекунды), поэтому тайм-аут больше.
+     * Лента отвечает с задержкой (последний октет IP × 2 мс, до полусекунды) и всё это время занята,
+     * поэтому быстрый повтор здесь вреден: ждём весь тайм-аут.
      */
-    fun queryIdentity(attempts: Int = 2, timeoutMs: Int = 1000): Identity? =
-        request(GtProtocol.discover(), attempts, timeoutMs, GtProtocol::parseIdentity)
+    fun queryIdentity(attempts: Int = 3, timeoutMs: Int = 1000): Identity? =
+        exchange(GtProtocol.discover(), attempts, timeoutMs, fast = false, GtProtocol::parseIdentity)
 
     /** Версия прошивки (команда 9); null - не ответила: прошивка старая или лента недоступна. */
     fun queryFirmwareVersion(attempts: Int = 3, timeoutMs: Int = 700): Version? =
@@ -325,6 +326,6 @@ class TwinkClient(private val host: String, private val port: Int = GtProtocol.D
         /** Подтверждение пишет EEPROM (десятки мс), поэтому ответа ждём дольше обычного. */
         const val XY_REPLY_MS = 1500
         /** Пауза между пачками, чтобы не забить очередь приёма ленты. */
-        const val XY_GAP_MS = 3L
+        const val XY_GAP_MS = 15L
     }
 }
