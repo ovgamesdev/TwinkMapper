@@ -163,7 +163,93 @@ object ScanDecoder {
             val cl = clusters(px, py, wt, cnt, radius, p)
             if (cl.isNotEmpty()) out += LedCandidates(led, cl)
         }
+        // 5. ненайденные номера ищем ещё раз по самим огонькам вспышки: при дрожи пиксель
+        // в каком-то разряде «съезжает» с огонька, а окно вокруг него остаётся на месте
+        val have = out.mapTo(HashSet()) { it.led }
+        for ((led, c) in peaks(f, n, thr, p)) if (led !in have) out += LedCandidates(led, listOf(c))
+        out.sortBy { it.led }
         return out
+    }
+
+    /**
+     * Расшифровка по локальным максимумам вспышки: яркость в каждом кадре берётся по окну вокруг огонька
+     * (с запасом в пиксель), биты сравнивают «паттерн» с «инверсией». Такие точки помечаются сомнительными.
+     */
+    private fun peaks(f: ScanFrames, n: Int, thr: Int, p: Params): Map<Int, Cluster> {
+        val w = f.width
+        val h = f.height
+
+        /** Яркость после лёгкого размытия 1-2-1. */
+        fun soft(a: ByteArray, x: Int, y: Int): Float {
+            var s = 0
+            for (dy in -1..1) for (dx in -1..1) {
+                s += (a[(y + dy) * w + x + dx].toInt() and 0xFF) * (2 - abs(dx)) * (2 - abs(dy))
+            }
+            return s / 16f
+        }
+
+        /** Средняя по окну 3×3 от максимумов в соседних окнах 3×3. */
+        fun window(a: ByteArray, x: Int, y: Int): Float {
+            val v = FloatArray(25) { soft(a, x + it % 5 - 2, y + it / 5 - 2) }
+            var sum = 0f
+            for (cy in 1..3) for (cx in 1..3) {
+                var top = 0f
+                for (dy in -1..1) for (dx in -1..1) top = max(top, v[(cy + dy) * 5 + cx + dx])
+                sum += top
+            }
+            return sum / 9f
+        }
+
+        val gain = FloatArray(w * h)
+        for (y in 1 until h - 1) for (x in 1 until w - 1) {
+            val i = y * w + x
+            // дешёвая проверка до размытия: тёмные места пропускаем
+            if ((f.on[i].toInt() and 0xFF) - (f.off[i].toInt() and 0xFF) >= thr / 2) {
+                gain[i] = soft(f.on, x, y) - soft(f.off, x, y)
+            }
+        }
+
+        val best = HashMap<Int, Cluster>()
+        var tried = 0
+        for (y in 3 until h - 3) for (x in 3 until w - 3) {
+            val g = gain[y * w + x]
+            if (g < thr) continue
+            var top = true
+            for (dy in -2..2) for (dx in -2..2) if (gain[(y + dy) * w + x + dx] > g) top = false
+            // слишком много пиков — это не огоньки, а сдвинувшаяся картинка
+            if (!top || ++tried > 4 * n) continue
+            val off = window(f.off, x, y)
+            val full = window(f.on, x, y) - off
+            if (full < 0.6f * thr) continue
+            var code = 0
+            var margin = 1f
+            var ok = true
+            for (j in f.pat.indices) {
+                val a = window(f.pat[j], x, y) - off
+                val b = window(f.inv[j], x, y) - off
+                val m = abs(a - b) / full
+                if (m < 0.2f || max(a, b) < 0.4f * full) {
+                    ok = false
+                    break
+                }
+                margin = min(margin, m)
+                code = (code shl 1) or (if (a > b) 1 else 0)
+            }
+            val id = grayToBinary(code)
+            if (!ok || id >= n) continue
+            var sx = 0f
+            var sy = 0f
+            var sw = 0f
+            for (dy in -2..2) for (dx in -2..2) {
+                val v = max(0f, gain[(y + dy) * w + x + dx])
+                sx += v * (x + dx + 0.5f)
+                sy += v * (y + dy + 0.5f)
+                sw += v
+            }
+            val weight = g * margin
+            if (weight > (best[id]?.weight ?: 0f)) best[id] = Cluster(sx / sw, sy / sw, weight, p.minPixels)
+        }
+        return best
     }
 
     /** До двух скоплений пикселей одного номера: сильнейшее и (если оно заметное и далёкое) второе. */
