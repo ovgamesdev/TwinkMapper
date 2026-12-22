@@ -336,7 +336,8 @@ class DeviceController(
             searching = true
             try {
                 val p = port()
-                val found = withContext(Dispatchers.IO) { Discovery.search(port = p) }
+                val h = host()
+                val found = withContext(Dispatchers.IO) { Discovery.search(port = p, also = listOf(h)) }
                 if (found.isEmpty()) {
                     onMessage("Ленты не найдены. Проверьте питание и что телефон в той же Wi-Fi сети")
                 } else {

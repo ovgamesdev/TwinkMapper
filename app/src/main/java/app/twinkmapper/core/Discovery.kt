@@ -14,6 +14,9 @@ data class Found(val ip: String, val identity: Identity)
 /** Поиск лент в локальной сети: широковещательный запрос, как в оригинальном приложении. Блокирующий. */
 object Discovery {
 
+    private const val SENDS = 3
+    private const val RESEND_MS = 400L
+
     /** Широковещательные адреса активных IPv4-интерфейсов; если не нашлось — общий 255.255.255.255. */
     fun broadcastAddresses(): List<InetAddress> {
         val out = LinkedHashSet<InetAddress>()
@@ -31,33 +34,49 @@ object Discovery {
     }
 
     /**
-     * Рассылает запрос и собирает ответы [timeoutMs] мс. Лента отвечает с задержкой (последний октет IP × 2 мс,
-     * до полусекунды), чтобы ответы не сталкивались, поэтому меньше 1 с ждать нельзя.
+     * Рассылает запрос трижды (одиночный UDP-пакет часто теряется) и собирает ответы [timeoutMs] мс.
+     * Адреса из [also] получают запрос ещё и напрямую: так находится лента, до которой не доходит широковещание. Лента отвечает с задержкой (последний октет IP × 2 мс,
+     * до полусекунды), чтобы ответы не сталкивались, поэтому после последнего запроса нужна ещё секунда.
      * Возвращает найденные ленты, отсортированные по IP.
      */
-    fun search(port: Int = GtProtocol.DEFAULT_PORT, timeoutMs: Int = 1200): List<Found> {
+    fun search(port: Int = GtProtocol.DEFAULT_PORT, timeoutMs: Int = 2000, also: List<String> = emptyList()): List<Found> {
         val found = LinkedHashMap<String, Identity>()
         DatagramSocket().use { s ->
             s.broadcast = true
             val req = GtProtocol.discover()
-            for (a in broadcastAddresses()) {
+            val targets = LinkedHashSet(broadcastAddresses())
+            for (h in also) {
+                if (h.isBlank()) continue
                 try {
-                    s.send(DatagramPacket(req, req.size, a, port))
+                    targets += InetAddress.getByName(h)
                 } catch (e: IOException) {
-                    // этот интерфейс недоступен, остальные попробуем
+                    // неверный сохранённый адрес: ищем только широковещанием
                 }
             }
             val buf = ByteArray(64)
-            val end = System.currentTimeMillis() + timeoutMs
+            val start = System.currentTimeMillis()
+            var sent = 0
             while (true) {
-                val left = (end - System.currentTimeMillis()).toInt()
-                if (left <= 0) break
-                s.soTimeout = left
+                var now = System.currentTimeMillis()
+                if (sent < SENDS && now >= start + sent * RESEND_MS) {
+                    for (a in targets) {
+                        try {
+                            s.send(DatagramPacket(req, req.size, a, port))
+                        } catch (e: IOException) {
+                            // этот интерфейс недоступен, остальные попробуем
+                        }
+                    }
+                    sent++
+                    now = System.currentTimeMillis()
+                }
+                if (now >= start + timeoutMs) break
+                val next = if (sent < SENDS) minOf(start + sent * RESEND_MS, start + timeoutMs) else start + timeoutMs
+                s.soTimeout = (next - now).toInt().coerceAtLeast(1)
                 val p = DatagramPacket(buf, buf.size)
                 try {
                     s.receive(p)
                 } catch (e: SocketTimeoutException) {
-                    break
+                    continue
                 }
                 val id = GtProtocol.parseIdentity(buf, p.length)
                 val ip = p.address?.hostAddress
