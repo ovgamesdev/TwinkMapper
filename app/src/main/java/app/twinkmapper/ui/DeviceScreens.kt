@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -75,10 +76,15 @@ import kotlin.math.roundToInt
 internal val LocalControlsEnabled = staticCompositionLocalOf { true }
 
 @Composable
-internal fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit, busy: Boolean = false) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange, enabled = LocalControlsEnabled.current)
+        Switch(
+            checked = checked, onCheckedChange = onChange, enabled = LocalControlsEnabled.current,
+            thumbContent = if (busy) {
+                { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) }
+            } else null,
+        )
     }
 }
 
@@ -204,6 +210,19 @@ fun ConfigScreen(vm: MainViewModel) {
                 )
             }
         }
+        // питание доступно и без связи: команда дождётся ленту
+        if (vm.active != null) {
+            item(key = "divider:power") { HorizontalDivider() }
+            control(true, "power") {
+                Column {
+                    val wanted = d.powerWanted
+                    SwitchRow("Питание", wanted ?: c?.power ?: false, d::setPower, busy = wanted != null)
+                    if (wanted != null) {
+                        Text("Ждём ответа ленты…", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
         if (c != null) {
             val on = live != null
             item(key = "divider:main") { HorizontalDivider() }
@@ -222,7 +241,6 @@ fun ConfigScreen(vm: MainViewModel) {
                     ) { Text("Применить") }
                 }
             }
-            control(on, "power") { SwitchRow("Питание", c.power, d::setPower) }
             control(on, "bright") { SliderRow("Яркость", c.bright, 0, 255, d::setBrightness) }
 
             item(key = "divider:timer") { HorizontalDivider() }

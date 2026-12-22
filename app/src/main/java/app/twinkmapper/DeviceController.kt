@@ -91,6 +91,11 @@ class DeviceController(
         private set
     var effectIndex by mutableIntStateOf(0)
         private set
+
+    /** Какое питание просит пользователь, пока лента это не подтвердила; null - ждать нечего. */
+    var powerWanted by mutableStateOf<Boolean?>(null)
+        private set
+    private var powerJob: Job? = null
     var effect by mutableStateOf<EffectParams?>(null)
         private set
 
@@ -198,6 +203,8 @@ class DeviceController(
         synchronized(pending) { pending.clear() }
         verifyJob?.cancel()
         synchronized(dirty) { dirty.clear() }
+        powerJob?.cancel()
+        powerWanted = null
         config = null
         effect = null
         globals = null
@@ -450,7 +457,50 @@ class DeviceController(
 
     // ---------- настройки ----------
 
-    fun setPower(on: Boolean) = change("power", GtProtocol.setPower(on)) { it.copy(power = on) }
+    /**
+     * Питание меняется и без связи: команда повторяется, пока лента не подтвердит её настройками
+     * или не выйдет [POWER_WAIT_MS]. Повторное переключение заменяет прежнее желание.
+     */
+    fun setPower(on: Boolean) {
+        if (host().isBlank()) return
+        powerJob?.cancel()
+        powerWanted = on
+        val gen = epoch
+        powerJob = scope.launch {
+            val h = host()
+            val p = port()
+            val end = SystemClock.elapsedRealtime() + POWER_WAIT_MS
+            while (gen == epoch && SystemClock.elapsedRealtime() < end) {
+                val remote = try {
+                    net {
+                        val client = TwinkClient(h, p)
+                        client.send(GtProtocol.setPower(on))
+                        Thread.sleep(MIN_GAP_MS) // иначе прошивка отбросит запрос
+                        client.queryConfig(attempts = 1, timeoutMs = 700)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null // лента пока не в сети: пробуем снова
+                }
+                if (gen != epoch) return@launch
+                if (remote != null && remote.power == on) {
+                    powerWanted = null
+                    cachedConfig = cachedConfig?.copy(power = on)
+                    val local = config
+                    if (local != null) {
+                        config = local.copy(power = on)
+                        saveEffects()
+                    } else refresh() // связь вернулась: читаем остальные настройки
+                    return@launch
+                }
+                delay(POWER_RETRY_MS)
+            }
+            if (gen != epoch) return@launch
+            powerWanted = null
+            onMessage("Лента не ответила, питание не изменено")
+        }
+    }
 
     fun setBrightness(v: Int) = change("bri", GtProtocol.setBrightness(v)) { it.copy(bright = v.coerceIn(0, 255)) }
 
@@ -1074,6 +1124,10 @@ class DeviceController(
         /** Проверка настроек: через сколько после последней команды читать ленту и сколько раз повторять недошедшие. */
         const val VERIFY_DELAY_MS = 1200L
         const val VERIFY_ATTEMPTS = 3
+
+        /** Сколько ждём ленту после переключения питания: обрывы связи длятся десятки секунд. */
+        const val POWER_WAIT_MS = 90_000L
+        const val POWER_RETRY_MS = 1000L
 
         /** После ручного выбора эффекта опрос ленты молчит: ответ мог быть снят до того, как команда дошла. */
         const val SYNC_QUIET_MS = 2500L
