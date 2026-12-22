@@ -6,6 +6,7 @@ import android.content.Context
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureRequest
 import android.os.SystemClock
+import android.util.Log
 import android.util.Range
 import android.util.Size
 import android.view.Surface
@@ -38,7 +39,7 @@ import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
 class ScanNotFoundException : IOException(
-    "Скан не найден в записи. Проверьте: вся лента в кадре, свет приглушён, телефон стоит неподвижно, лента включена",
+    "Скан не найден в записи. Проверьте: вся лента в кадре, свет приглушён, телефон не двигается резко, лента включена",
 )
 
 /**
@@ -187,6 +188,8 @@ class ScanCapture(private val context: Context) {
 
             onStage("Расшифровываю…")
             val solved = withContext(Dispatchers.Default) { rec.solve(n) } ?: throw ScanNotFoundException()
+            // для проверки: adb logcat -s TwinkScan
+            Log.i("TwinkScan", "номеров ${solved.score} из $n, дрожь ${solved.shakePx.roundToInt()} px, компенсация ${solved.stabilized}")
             return Captured(solved.frames, rotation, solved.timingError)
         } finally {
             synchronized(lock) { recorder = null }

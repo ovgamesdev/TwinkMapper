@@ -27,6 +27,8 @@ class SyntheticScene(
     reflections: Int = 8,
     val noise: Double = 3.0,
     val glitchAtMs: Double = -1.0,
+    /** Амплитуда дрожи рук, пиксели; вместе с ней камера поворачивается и медленно «дышит». */
+    val shake: Double = 0.0,
 ) {
     val rnd = Random(seed)
     val bits = GtProtocol.scanBits(n)
@@ -65,6 +67,21 @@ class SyntheticScene(
         }
     }
 
+    /** Картинка [f], снятая дрожащей рукой в момент tMs. */
+    private fun shaken(f: ByteArray, tMs: Double): ByteArray {
+        val s = tMs / 1000.0
+        val dx = shake * (0.6 * sin(2 * PI * 1.7 * s) + 0.25 * sin(2 * PI * 4.3 * s + 1.0))
+        val dy = shake * (0.7 * sin(2 * PI * 0.3 * s + 2.0) + 0.3 * sin(2 * PI * 3.1 * s))
+        val a = shake / 8.0 * sin(2 * PI * 0.9 * s) * PI / 180.0
+        return ByteArray(w * h) {
+            val u = it % w - w / 2 - dx
+            val v = it / w - h / 2 - dy
+            val x = Math.round(Math.cos(a) * u + Math.sin(a) * v).toInt() + w / 2
+            val y = Math.round(Math.cos(a) * v - Math.sin(a) * u).toInt() + h / 2
+            f[y.coerceIn(0, h - 1) * w + x.coerceIn(0, w - 1)]
+        }
+    }
+
     /** Кадр для момента tMs; startMs — когда лента начала скан (вспышка в слоте 0). */
     fun render(tMs: Double, startMs: Double): ByteArray {
         val buf = FloatArray(w * h) { 15f + 25f * ((it % w).toFloat() / w) }
@@ -85,7 +102,8 @@ class SyntheticScene(
         if (glitchAtMs >= 0 && tMs in glitchAtMs..(glitchAtMs + 20)) {   // посторонняя вспышка в кадре
             for (py in 10 until 40) for (px in 10 until 40) buf[py * w + px] += 90f
         }
-        return ByteArray(w * h) { (buf[it] + rnd.nextGaussian() * noise).toInt().coerceIn(0, 255).toByte() }
+        val out = ByteArray(w * h) { (buf[it] + rnd.nextGaussian() * noise).toInt().coerceIn(0, 255).toByte() }
+        return if (shake > 0) shaken(out, tMs) else out
     }
 }
 
@@ -107,6 +125,24 @@ private fun runScan(scene: SyntheticScene, rotationDeg: Int = 0, startMs: Double
 }
 
 class ScanPipelineTest {
+
+    @Test
+    fun shakingHandsAreCompensated() {
+        for (seed in 1L..3L) {
+            val scene = SyntheticScene(320, 240, 100, seed, shake = 8.0)
+            val rec = ScanRecorder(scene.w, scene.h, scene.slots, scene.slotMs)
+            var k = 0
+            while (k * 33.3 < 720.0 + scene.slots * scene.slotMs + 600.0) {
+                val ts = k++ * 33.3
+                rec.offer((ts * 1e6).toLong(), scene.render(ts + 16.0, 720.0))
+            }
+            val solved = rec.solve(scene.n)!!
+            val visible = scene.hidden.count { !it }
+            println("  дрожь seed=$seed: ${solved.score} из $visible, ${solved.shakePx} px")
+            assertTrue(solved.stabilized)
+            assertTrue("найдено ${solved.score} из $visible", solved.score >= visible * 8 / 10)
+        }
+    }
 
     private class Score(val recall: Double, val wrongRate: Double, val rms: Double, val found: Int)
 
