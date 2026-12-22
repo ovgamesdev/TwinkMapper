@@ -476,7 +476,8 @@ class DeviceController(
                         val client = TwinkClient(h, p)
                         client.send(GtProtocol.setPower(on))
                         Thread.sleep(MIN_GAP_MS) // иначе прошивка отбросит запрос
-                        client.queryConfig(attempts = 1, timeoutMs = 700)
+                        // повторы идут из одного сокета: запоздавший ответ на первый запрос тоже будет принят
+                        client.queryConfig(attempts = 3, timeoutMs = 1500)
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -498,7 +499,7 @@ class DeviceController(
             }
             if (gen != epoch) return@launch
             powerWanted = null
-            onMessage("Лента не ответила, питание не изменено")
+            onMessage("Лента не подтвердила команду, но могла её выполнить")
         }
     }
 
