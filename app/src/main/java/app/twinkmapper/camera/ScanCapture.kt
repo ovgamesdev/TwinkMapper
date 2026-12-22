@@ -26,6 +26,7 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import app.twinkmapper.BuildConfig
 import app.twinkmapper.core.GtProtocol
 import app.twinkmapper.core.ScanDecoder
 import app.twinkmapper.core.ScanFrames
@@ -191,12 +192,14 @@ class ScanCapture(private val context: Context) {
             synchronized(lock) { recorder = null }
 
             onStage("Расшифровываю…")
-            // для разбора: кадры последнего скана (сохраняются и тогда, когда скан не найден)
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    val file = File(context.getExternalFilesDir(null), "last-scan.bin.gz")
-                    GZIPOutputStream(file.outputStream()).use { rec.dump(it) }
-                }.onFailure { Log.w("TwinkScan", "кадры не сохранены", it) }
+            // для разбора: в debug-сборке кадры последнего скана (сохраняются и тогда, когда скан не найден)
+            if (BuildConfig.DEBUG) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val file = File(context.getExternalFilesDir(null), "last-scan.bin.gz")
+                        GZIPOutputStream(file.outputStream()).use { rec.dump(it) }
+                    }.onFailure { Log.w("TwinkScan", "кадры не сохранены", it) }
+                }
             }
             val solved = withContext(Dispatchers.Default) { rec.solve(n) } ?: throw ScanNotFoundException()
             // для проверки: adb logcat -s TwinkScan
