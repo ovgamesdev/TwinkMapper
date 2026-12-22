@@ -5,13 +5,16 @@
 > **Что скачать:** [приложение `.apk`](https://github.com/ovgamesdev/TwinkMapper/releases/latest) (Android 9+) и [прошивку `.bin`](https://github.com/ovgamesdev/GyverTwink/releases/latest).<br>
 > **С чего начать:** [быстрый старт](#быстрый-старт).
 
-<!-- МЕДИА: положите файлы в docs/ и удалите эту строку и строку «КОНЕЦ МЕДИА»
 <p align="center">
-  <img src="docs/demo.gif" width="270" alt="Скан ленты камерой и ёлка в 3D">
+  <img src="docs/demo.gif" width="300" alt="Симуляция: скан ленты камерой и ёлка в 3D">
+  <br><sub>Симуляция скана и 3D-ёлки, не съёмка настоящей ленты</sub>
+</p>
+<!-- СКРИНШОТЫ: положите файлы в docs/ и удалите эту строку и строку «КОНЕЦ СКРИНШОТОВ»
+<p align="center">
   <img src="docs/screen-map.png" width="270" alt="Карта светодиодов в Twink Mapper">
   <img src="docs/screen-effects.png" width="270" alt="Эффекты в Twink Mapper">
 </p>
-КОНЕЦ МЕДИА -->
+КОНЕЦ СКРИНШОТОВ -->
 
 Android-приложение (Kotlin, Jetpack Compose) для гирлянды **GyverTwink**. Заменяет оригинальное приложение на Processing: настройки ленты, эффекты и карта светодиодов (по фото, по скану камерой или по ёлке с нескольких сторон) в одном месте. Рассчитано на [прошивку этого форка](https://github.com/ovgamesdev/GyverTwink) (отдельный репозиторий), но с прошивкой оригинала тоже работает (см. «Совместимость»).
 
