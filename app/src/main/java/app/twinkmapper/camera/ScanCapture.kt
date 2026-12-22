@@ -26,21 +26,16 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
-import app.twinkmapper.BuildConfig
 import app.twinkmapper.core.GtProtocol
-import app.twinkmapper.core.ScanDecoder
 import app.twinkmapper.core.ScanFrames
 import app.twinkmapper.core.ScanRecorder
-import app.twinkmapper.core.ScanResolver
 import app.twinkmapper.core.TwinkClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import java.util.zip.GZIPOutputStream
 import kotlin.math.roundToInt
 
 class ScanNotFoundException : IOException(
@@ -192,20 +187,9 @@ class ScanCapture(private val context: Context) {
             synchronized(lock) { recorder = null }
 
             onStage("Расшифровываю…")
-            // для разбора: в debug-сборке кадры последнего скана (сохраняются и тогда, когда скан не найден)
-            if (BuildConfig.DEBUG) {
-                withContext(Dispatchers.IO) {
-                    runCatching {
-                        val file = File(context.getExternalFilesDir(null), "last-scan.bin.gz")
-                        GZIPOutputStream(file.outputStream()).use { rec.dump(it) }
-                    }.onFailure { Log.w("TwinkScan", "кадры не сохранены", it) }
-                }
-            }
             val solved = withContext(Dispatchers.Default) { rec.solve(n) } ?: throw ScanNotFoundException()
             // для проверки: adb logcat -s TwinkScan
             Log.i("TwinkScan", "номеров ${solved.score} из $n, дрожь ${solved.shakePx.roundToInt()} px, компенсация ${solved.stabilized}")
-            val kept = withContext(Dispatchers.Default) { ScanResolver.resolve(ScanDecoder.decode(solved.frames, n), n).found }
-            Log.i("TwinkScan", "после отсева $kept из $n")
             return Captured(solved.frames, rotation, solved.timingError)
         } finally {
             synchronized(lock) { recorder = null }

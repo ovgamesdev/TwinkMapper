@@ -1,7 +1,5 @@
 package app.twinkmapper.core
 
-import java.io.DataOutputStream
-import java.io.OutputStream
 import kotlin.math.abs
 
 /** Результат синхронизации: кадры по слотам и насколько уверенно найден момент старта. */
@@ -40,17 +38,6 @@ class ScanRecorder(
     private val frames = ArrayList<ByteArray>()
 
     val frameCount get() = frames.size
-
-    /** Вся запись для разбора на компьютере: размеры, слоты, затем у каждого кадра время и яркость. */
-    fun dump(out: OutputStream) {
-        val d = DataOutputStream(out)
-        for (v in intArrayOf(width, height, slotCount, slotMs, frames.size)) d.writeInt(v)
-        for (k in frames.indices) {
-            d.writeLong(times[k])
-            d.write(frames[k])
-        }
-        d.flush()
-    }
 
     fun offer(tsNs: Long, frame: ByteArray) {
         require(frame.size == size) { "Размер кадра не совпадает" }
