@@ -4,6 +4,9 @@ package app.twinkmapper.core
  * UDP-протокол GyverTwink (порт 8888). Каждый пакет: 'G', 'T', команда, ...
  * Формат разобран по parsing.ino прошивки.
  */
+/** Состояние ленты: уровень Wi-Fi (дБм, в своей точке доступа не измеряется), время работы, причины сбоев. */
+data class DeviceDiag(val rssi: Int, val uptimeSec: Long, val resetReason: Int, val wifiDrops: Int, val dropReason: Int)
+
 object GtProtocol {
     const val DEFAULT_PORT = 8888
 
@@ -163,6 +166,16 @@ object GtProtocol {
 
     /** Поиск лент: широковещательный запрос, каждая лента отвечает пакетом (0, последний октет IP). */
     fun discover() = pkt(0)
+
+    fun diagQuery() = pkt(9, 1)
+
+    /** Ответ на [diagQuery]; null - не тот ответ. */
+    fun parseDiag(reply: ByteArray, len: Int): DeviceDiag? {
+        if (!isReply(reply, len, 9, 13) || reply[3].toInt() != 1) return null
+        fun u(i: Int) = reply[i].toInt() and 0xFF
+        val uptime = (5..8).fold(0L) { acc, i -> (acc shl 8) or u(i).toLong() }
+        return DeviceDiag(reply[4].toInt(), uptime, u(9), (u(10) shl 8) or u(11), u(12))
+    }
 
     fun setPower(on: Boolean) = pkt(2, 1, if (on) 1 else 0)
     fun setBrightness(v: Int) = pkt(2, 2, v.coerceIn(0, 255))

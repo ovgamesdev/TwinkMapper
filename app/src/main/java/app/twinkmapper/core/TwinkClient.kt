@@ -70,6 +70,10 @@ class TwinkClient(private val host: String, private val port: Int = GtProtocol.D
             else Version(data[4].toInt() and 0xFF, data[5].toInt() and 0xFF, data[6].toInt() and 0xFF)
         }
 
+    /** Диагностика; null - не ответила или прошивка без неё. */
+    fun queryDiag(attempts: Int = 3, timeoutMs: Int = 700): DeviceDiag? =
+        request(GtProtocol.diagQuery(), attempts, timeoutMs, GtProtocol::parseDiag)
+
     /** Все настройки ленты. */
     fun queryConfig(attempts: Int = 3, timeoutMs: Int = 700): DeviceConfig =
         request(GtProtocol.requestSettings(), attempts, timeoutMs, GtProtocol::parseConfig)

@@ -258,6 +258,7 @@ fun ConfigScreen(vm: MainViewModel) {
         }
 
         item(key = "divider:updates") { HorizontalDivider() }
+        item(key = "diag") { DiagSection(vm) }
         item(key = "updates") { UpdateSection(vm) }
     }
     renaming?.let { st ->
