@@ -76,7 +76,7 @@ import kotlin.math.roundToInt
 internal val LocalControlsEnabled = staticCompositionLocalOf { true }
 
 @Composable
-internal fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit, busy: Boolean = false) {
+internal fun SwitchRow(label: String, checked: Boolean, busy: Boolean = false, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
         Switch(
@@ -216,7 +216,7 @@ fun ConfigScreen(vm: MainViewModel) {
             control(true, "power") {
                 Column {
                     val wanted = d.powerWanted
-                    SwitchRow("Питание", wanted ?: c?.power ?: false, d::setPower, busy = wanted != null)
+                    SwitchRow("Питание", wanted ?: c?.power ?: false, busy = wanted != null, onChange = d::setPower)
                     if (wanted != null) {
                         Text("Ждём ответа ленты…", style = MaterialTheme.typography.bodySmall)
                     }
@@ -244,13 +244,13 @@ fun ConfigScreen(vm: MainViewModel) {
             control(on, "bright") { SliderRow("Яркость", c.bright, 0, 255, d::setBrightness) }
 
             item(key = "divider:timer") { HorizontalDivider() }
-            control(on, "offTimer") { SwitchRow("Выключить по таймеру", c.offTimer, d::setOffTimerEnabled) }
+            control(on, "offTimer") { SwitchRow("Выключить по таймеру", c.offTimer, onChange = d::setOffTimerEnabled) }
             control(on, "offMinutes") { SliderRow("Выключить через, мин", c.offMinutes, 1, 240, d::setOffMinutes) }
 
             item(key = "divider:effects") { HorizontalDivider() }
             control(on, "next") { Button(onClick = d::nextEffect, modifier = Modifier.fillMaxWidth()) { Text("Следующий эффект") } }
-            control(on, "auto") { SwitchRow("Автосмена эффектов", c.autoSwitch, d::setAutoSwitch) }
-            control(on, "random") { SwitchRow("Случайный порядок", c.random, d::setRandomSwitch) }
+            control(on, "auto") { SwitchRow("Автосмена эффектов", c.autoSwitch, onChange = d::setAutoSwitch) }
+            control(on, "random") { SwitchRow("Случайный порядок", c.random, onChange = d::setRandomSwitch) }
             control(on, "period") { SliderRow("Период смены, мин", c.periodMin, 1, 10, d::setSwitchPeriod) }
 
             val sc = d.schedule ?: d.cachedSchedule
@@ -502,7 +502,7 @@ fun EffectsScreen(vm: MainViewModel) {
         if (e == null || !d.effectFresh) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
         } else {
-            SwitchRow("Избранный (участвует в автосмене)", e.favorite, d::setFavorite)
+            SwitchRow("Избранный (участвует в автосмене)", e.favorite, onChange = d::setFavorite)
             // у слота генератора значения всегда свои, общих и «сбросить» для него нет
             val g = if (genFx == null) d.globals else null
             SliderRow(
