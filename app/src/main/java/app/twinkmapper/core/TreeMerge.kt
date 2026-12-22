@@ -48,6 +48,7 @@ object TreeMerge {
     private const val RADIUS_SIGMA = 0.4
     private const val TYPICAL_RADIUS = 0.18 // в расстояниях до первой камеры
     private const val SURROUND_SIGMA = 0.05
+    private const val MAX_RADIUS = 0.35 // в расстояниях до первой камеры: ёлку снимают не в упор
     private const val Z_SPAN = 0.45
     private const val ITERATIONS = 80
     private const val BAD_ERROR = 0.012
@@ -107,6 +108,8 @@ object TreeMerge {
             val sigma = doubleArrayOf(0.15, 0.15, 0.2, 0.35, 0.04)
             for (v in 0 until views) for (i in 1 until CAM) out += g[1 + v * CAM + i] / sigma[i - 1]
             for (k in 0 until KNOTS) out += (g[knot0 + k] - ln(TYPICAL_RADIUS)) / 0.8
+            // без этого подбор находит ложное решение: огромная «ёлка» почти до камеры и все ракурсы с одной стороны
+            for (k in 0 until KNOTS) out += max(0.0, g[knot0 + k] - ln(MAX_RADIUS)) / 0.05
             for (k in 1 until KNOTS - 1) out += (g[knot0 + k - 1] - 2 * g[knot0 + k] + g[knot0 + k + 1]) / 0.3
             // камеры окружают ёлку: без этого подбор может «съехать» все ракурсы на одну сторону
             if (views >= 3) {
