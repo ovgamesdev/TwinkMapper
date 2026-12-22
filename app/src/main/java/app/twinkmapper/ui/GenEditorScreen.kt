@@ -131,12 +131,14 @@ fun GenEditorScreen(vm: MainViewModel) {
     }
 
     // ---------- параметры формы ----------
-    if (GenEditor.hasShape(e.type)) {
+    if (GenEditor.hasShape(e.type, GenEditor.lineMode(e))) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GenEditor.SHAPE_NAMES.forEachIndexed { s, label ->
                 FilterChip(selected = (e.flags and 3) == s, onClick = { d.editEffect(GenEditor.withShape(e, s)) }, label = { Text(label) })
             }
         }
+    }
+    if (GenEditor.hasDirection(e.type)) {
         SwitchRow("Обратное направление", (e.flags and GenEditor.FLAG_REVERSE) != 0) { d.editEffect(GenEditor.withReverse(e, it)) }
         if (e.type == 0) {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -145,10 +147,10 @@ fun GenEditorScreen(vm: MainViewModel) {
                 }
             }
             val hint = when (GenEditor.lineMode(e)) {
-                8 -> "Масштаб - число лучей, угол - закрутка. Нужна 3D-карта."
+                8 -> "Масштаб - число лучей. Нужна 3D-карта."
                 16 -> "Масштаб - число колец."
-                32 -> "Масштаб - толщина, угол - наклон плоскости. Нужна 3D-карта."
-                64 -> "Масштаб - длина хлопьев."
+                32 -> "Масштаб - толщина плоскости. Нужна 3D-карта."
+                64 -> "Масштаб - длина хлопьев, у каждого свой цвет из палитры."
                 else -> null
             }
             hint?.let { Text(it) }
@@ -157,7 +159,7 @@ fun GenEditorScreen(vm: MainViewModel) {
     if (e.type == GenEngine.NOISE) {
         SwitchRow("Две октавы (детальнее, медленнее)", e.p[0] != 0) { d.editEffect(GenEditor.withParam(e, 0, if (it) 1 else 0)) }
     }
-    for (p in GenEditor.params(e.type)) {
+    for (p in GenEditor.params(e.type, GenEditor.lineMode(e))) {
         val value = if (e.type == GenEngine.NOISE) GenEditor.noiseContrast(e) else e.p[p.index]
         SliderRow(p.label, value, p.min, p.max, { d.editEffect(GenEditor.withParam(e, p.index, it)) })
     }

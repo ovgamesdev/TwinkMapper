@@ -15,8 +15,8 @@ object GenEditor {
     class Param(val index: Int, val label: String, val min: Int = 0, val max: Int = 255)
 
     /** Ползунки формы для типа [type]; форма волны, направление и октавы шума задаются отдельно. */
-    fun params(type: Int): List<Param> = when (type) {
-        GenEngine.LINE -> listOf(Param(0, "Угол (0-255 = 0-360°)"))
+    fun params(type: Int, mode: Int = 0): List<Param> = when (type) {
+        GenEngine.LINE -> listOfNotNull(lineParamLabel(mode)?.let { Param(0, it) })
         GenEngine.RADIAL -> listOf(Param(0, "Центр X"), Param(1, "Центр Y"))
         GenEngine.NOISE -> listOf(Param(1, "Контраст, %", 20, 255))
         GenEngine.PLASMA -> listOf(Param(0, "Частота по X"), Param(1, "Частота по Y"), Param(2, "Частота от центра"))
@@ -24,8 +24,20 @@ object GenEditor {
         else -> emptyList()
     }
 
-    /** Есть ли у типа форма волны и направление. */
-    fun hasShape(type: Int) = type == GenEngine.LINE || type == GenEngine.RADIAL
+    /** Подпись параметра линии в режиме [mode]; null - режим его не использует. */
+    fun lineParamLabel(mode: Int): String? = when (mode) {
+        0 -> "Угол (0-255 = 0-360°)"
+        8 -> "Закрутка"
+        32 -> "Наклон"
+        else -> null
+    }
+
+    /** Есть ли у эффекта форма волны: «Кольца», «Разрез» и «Снег» её не используют. */
+    fun hasShape(type: Int, mode: Int = 0) =
+        type == GenEngine.RADIAL || (type == GenEngine.LINE && (mode == 0 || mode == 8))
+
+    /** Есть ли у типа направление. */
+    fun hasDirection(type: Int) = type == GenEngine.LINE || type == GenEngine.RADIAL
 
     /** Параметры формы по умолчанию для типа. */
     fun defaultParams(type: Int): IntArray = when (type) {

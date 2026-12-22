@@ -104,4 +104,15 @@ class GenEngineTest {
             assertTrue("${e.name} двигается", !a.contentEquals(b))
         }
     }
+
+    @Test
+    fun sliceDoesNotStickNearTheTrunk() {
+        val e = GenEffect(GenEngine.LINE, intArrayOf(0, 0, 0), 32, listOf(GenPoint(0, 255, 255, 255), GenPoint(255, 255, 255, 255)), "Slice")
+        val pal = GenEngine.buildPalette(e)
+        for (x in 124..132) for (z in 124..132) {
+            val ang = (kotlin.math.atan2(z - 127.5, x - 127.5) * 40.7437 + 256).toInt() and 0xFF
+            val lit = (0 until 256).count { GenEngine.pixel(e, pal, 50, it, 0, x, 250, z, ang) and 0xFFFFFF != 0 }
+            assertTrue("x=$x z=$z горит $lit из 256", lit in 1..200)
+        }
+    }
 }

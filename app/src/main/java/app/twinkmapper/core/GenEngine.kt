@@ -97,7 +97,7 @@ class GenEffect(
 }
 
 object GenEngine {
-    const val VERSION = 1
+    const val VERSION = 2
     const val MAX_PTS = 8
     const val NAME_LEN = 12
     const val EFFECT_SIZE = 53
@@ -141,6 +141,13 @@ object GenEngine {
     private fun sin8(a: Int) = SIN[a and 0xFF]
     private fun scale8(v: Int, s: Int) = (v * (1 + s)) shr 8
     private fun hash8(v: Int) = (v * -1640531535) ushr 24   // v * 2654435761 по модулю 2^32
+
+    /** Хеш с перемешиванием битов (genMix8). */
+    private fun mix8(v: Int): Int {
+        var h = v * -1640531535
+        h = h xor (h ushr 15)
+        return (h * -2048144777) ushr 24 // 2246822519 по модулю 2^32
+    }
 
     /** 16 цветов палитры (RGB в младших 24 битах); слот s стоит в позиции s * 16, как у палитр FastLED (genBuildPal). */
     fun buildPalette(e: GenEffect): IntArray {
@@ -214,17 +221,27 @@ object GenEngine {
                     32 -> {
                         val c = sin8((ph + 64) and 0xFF) - 128
                         val s = sin8(ph and 0xFF) - 128
-                        val d = kotlin.math.abs(((x - 128) * c + (z - 128) * s) / 128 + (y - 128) * p[0] / 256)
                         val w = 6 + scale / 8
+                        var px = x - 128
+                        var pz = z - 128
+                        if (dist(px, pz) < 2 * w) { // у самой оси берём только угол, иначе верхушка не гаснет
+                            px = (sin8(ang + 64) - 128) * 2 * w / 128
+                            pz = (sin8(ang) - 128) * 2 * w / 128
+                        }
+                        val d = kotlin.math.abs((px * c + pz * s) / 128 + (y - 128) * p[0] / 256)
                         v = if (d < w) 255 - d * 200 / w else 0
                         col = (y + ph) and 0xFF
                     }
                     else -> {
                         val lane = (if (z >= 0) ang else x) shr 4
-                        val t = (y + ph + hash8(lane * 37 + 5)) and 0xFF
-                        val w = 16 + scale / 4
-                        v = if (t < w) 255 - t * 255 / w else 0
-                        col = (lane * 16) and 0xFF
+                        val t = (y + ph + mix8(lane + 1)) and 0xFFFF
+                        val u = t and 127 // в столбце до двух хлопьев на высоту ёлки
+                        val h = mix8((t shr 7) * 16 + lane + 101)
+                        val half = 16 + scale / 8 // половина длины хлопья
+                        val lit = u < 2 * half && h < 128 // половина мест пустая: без узора и не слишком густо
+                        // разгорается и гаснет плавно, без скачка между витками
+                        v = if (lit) 255 - kotlin.math.abs(u - half) * 255 / half else 0
+                        col = if (lit) h * 2 else 0 // у хлопья свой цвет из палитры
                     }
                 }
                 val c = palColor(pal, col)

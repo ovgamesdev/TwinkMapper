@@ -128,4 +128,15 @@ class GenEditorTest {
         assertEquals(pal[5], GenEngine.colorAt(pal, 80))   // 80 = слот 5 без смешивания
         assertEquals(GenEngine.colorAt(pal, 3), GenEngine.colorAt(pal, 3 + 256))
     }
+
+    @Test
+    fun lineModesShowOnlyWorkingControls() {
+        assertTrue(GenEditor.params(GenEngine.LINE, 16).isEmpty())   // кольца
+        assertTrue(GenEditor.params(GenEngine.LINE, 64).isEmpty())   // снег
+        assertEquals("Наклон", GenEditor.params(GenEngine.LINE, 32).single().label)
+        assertEquals("Закрутка", GenEditor.params(GenEngine.LINE, 8).single().label)
+        for (mode in listOf(16, 32, 64)) assertFalse(GenEditor.hasShape(GenEngine.LINE, mode))
+        assertTrue(GenEditor.hasShape(GenEngine.LINE, 8))
+        assertTrue(GenEditor.hasDirection(GenEngine.LINE))
+    }
 }
